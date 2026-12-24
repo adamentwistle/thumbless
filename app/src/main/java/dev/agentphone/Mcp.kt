@@ -25,7 +25,7 @@ class Mcp(private val tools: List<Tool>) {
                     JSONObject()
                         .put("protocolVersion", if (asked in VERSIONS) asked else VERSIONS.first())
                         .put("capabilities", JSONObject().put("tools", JSONObject()))
-                        .put("serverInfo", JSONObject().put("name", "agent-phone").put("version", "0.2"))
+                        .put("serverInfo", JSONObject().put("name", "agent-phone").put("version", "0.3"))
                         .put("instructions", INSTRUCTIONS),
                 )
             }

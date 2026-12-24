@@ -104,11 +104,25 @@ class Store(context: Context) {
 
     fun clearLessons() = prefs.edit().remove("lessons").apply()
 
+    /** Newest last. */
+    fun routes(): List<Route> {
+        val list = JSONArray(prefs.getString("routes", "[]")!!)
+        return List(list.length()) { Route.from(list.getJSONObject(it)) }
+    }
+
+    fun saveRoute(route: Route) {
+        val kept = (routes().filter { it.name != route.name } + route).takeLast(30)
+        prefs.edit().putString("routes", JSONArray(kept.map { it.toJson() }).toString()).apply()
+    }
+
+    fun clearRoutes() = prefs.edit().remove("routes").apply()
+
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
         val MODELS = listOf(
-            "claude-opus-5-5" to "Opus 5.5 (most reliable)",
-            "claude-sonnet-5-5" to "Sonnet 5.5 (half the price)",
+            "claude-sonnet-5-6" to "Sonnet 5.6 (recommended)",
+            "claude-opus-5-6" to "Opus 5.6 (most capable)",
+            "claude-haiku-5-5" to "Haiku 5.5 (cheapest, slower on long jobs)",
         )
     }
 }

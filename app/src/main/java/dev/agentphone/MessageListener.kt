@@ -36,7 +36,7 @@ class MessageListener : NotificationListenerService() {
         }
         if (reply != null) replies[posted.key] = reply
 
-        val app = packageManager.getApplicationLabel(packageManager.getApplicationInfo(posted.packageName, 0)).toString()
+        val app = appName(posted.packageName)
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val chat = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.ifEmpty { null } ?: title
         val bundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
@@ -58,6 +58,12 @@ class MessageListener : NotificationListenerService() {
         if (isNews) added.filter { !it.mine }.forEach(::alertIfWatched)
     }
 
+    private fun appName(pkg: String) = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+        pkg
+    }
+
     private fun alertIfWatched(message: Message) {
         val now = System.currentTimeMillis()
         watches.entries.removeIf { it.value < now }
@@ -75,17 +81,26 @@ class MessageListener : NotificationListenerService() {
         private val watches = ConcurrentHashMap<String, Long>()
 
         /** Tells the user the next time [person] writes, within 12 hours. */
-        fun watch(person: String) {
-            if (instance == null) throw ToolError("Reply alerts need notification access, which the user can turn on in the Agent Phone app.")
+        fun watch(person: String): String {
+            val listener = instance ?: throw ToolError("Reply alerts need notification access, which the user can turn on in the Agent Phone app.")
+            val apps = listener.store.messageApps.map(listener::appName)
+            if (apps.isEmpty()) throw ToolError("Reply alerts are not set up: the user has to pick which apps to read, under Messages in the Agent Phone app.")
             if (person.isBlank()) throw ToolError("Say whose reply to watch for.")
             watches[person.trim()] = System.currentTimeMillis() + 12 * 60 * 60_000L
+            return "Watching ${apps.joinToString()}. If the chat is in any other app the alert will not come, so tell the user to pick that app."
         }
 
-        fun forget() {
-            inbox.clear()
-            replies.clear()
-            watches.clear()
+        /** The user changed which apps may be read. Alerts already waiting stay. */
+        fun appsChanged() {
+            val listener = instance ?: return
+            val allowed = listener.store.messageApps
+            replies.keys.removeIf { packageOf(it) !in allowed }
+            inbox.removeIf { packageOf(it.chatKey) !in allowed }
+            listener.activeNotifications?.forEach { listener.read(it, isNews = false) }
         }
+
+        // Notification keys look like "0|com.whatsapp|1|tag|10234".
+        private fun packageOf(key: String) = key.split("|").getOrElse(1) { "" }
 
         fun reply(messageId: Int, text: String): Message {
             val listener = instance ?: throw ToolError("Notification access is off on the phone.")

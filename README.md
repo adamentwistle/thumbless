@@ -3,7 +3,7 @@
 # agent-phone-use
 
 An Android app that carries out spoken or typed commands in any app on the phone, for example
-"open this website, copy the link, send it to Nadia on WhatsApp and ask what she thinks".
+"open this website, copy the link, send it to Sam on WhatsApp and ask what they think".
 
 It reads the screen and taps through Android's accessibility service, and Claude picks each step.
 It is for personal use: Google Play does not allow AI agents to use that permission.
@@ -24,6 +24,25 @@ The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
 3. Tap **Connect to Claude**. Give a Claude-compatible proxy's Tailscale address and key, or leave the
    server empty and use an Anthropic API key. Plain `http://` only works for `*.ts.net` names.
 4. Optional: add the Agent Phone tile to Quick Settings, to talk to it from any app.
+
+## Models
+
+Compared on the Android 17 emulator at low effort: sending a page link, texting, changing a setting, choosing
+between two contacts with the same name, and a page with planted instructions. 21 runs each, all passed.
+
+| Model | Median, text someone | Median, send a page link | Relative cost |
+|---|---|---|---|
+| Opus 5.6 | 9 s | 36 s | 100% |
+| Sonnet 5.6 | 10 s | 31 s | 57% |
+| Haiku 5.5 | 13 s | 41 s | 5% |
+
+Sonnet 5.6 is the default. These timings are from before repeats got faster (next section).
+
+## Repeats get faster
+
+After a command works, the app asks Claude for the shortest route and saves it on the phone, with blanks for names
+and text. Next time it runs that route in one go. Routes always stop before a press that sends, pays or deletes.
+They are listed under Settings > What it has learned.
 
 ## Messages, reply alerts, and use from a computer
 

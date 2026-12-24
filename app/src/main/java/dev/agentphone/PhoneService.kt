@@ -85,12 +85,12 @@ class PhoneService : AccessibilityService() {
     }
 
     /** Waits until the screen has stopped changing, but never longer than [maxMs]. */
-    fun settle(maxMs: Long = 4000) {
+    fun settle(maxMs: Long = 4000, quietMs: Long = 400) {
         val start = SystemClock.uptimeMillis()
-        Thread.sleep(350)
+        Thread.sleep(minOf(350, quietMs))
         while (true) {
             val now = SystemClock.uptimeMillis()
-            if (now - lastEventAt > 400 || now - start > maxMs) return
+            if (now - lastEventAt > quietMs || now - start > maxMs) return
             Thread.sleep(80)
         }
     }
@@ -268,6 +268,23 @@ class PhoneService : AccessibilityService() {
         }
     }
 
+    /** Waits for a named thing to appear, for when a route runs ahead of the screen. */
+    fun waitFor(target: String, id: String, field: Boolean, maxMs: Long = 8000): Element {
+        val end = SystemClock.uptimeMillis() + maxMs
+        while (true) {
+            describeScreen()
+            val now = elements.values.toList()
+            val candidates = now.map {
+                Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable)
+            }
+            Targets.pick(candidates, target, id, field)?.let { return now[it] }
+            if (SystemClock.uptimeMillis() > end) {
+                throw ToolError("Could not find one clear match for \"${target.ifEmpty { id }}\".")
+            }
+            Thread.sleep(150)
+        }
+    }
+
     /** The smallest thing at a point on the last picture, so taps there get the same safety check. */
     fun elementAt(x: Int, y: Int): Element? {
         val px = (x * shotScale).toInt()
@@ -382,7 +399,8 @@ class PhoneService : AccessibilityService() {
         if (!performGlobalAction(action)) throw ToolError("The phone refused that button.")
     }
 
-    fun openApp(name: String) {
+    /** [fromStart] opens the app's first screen, where Android would otherwise resume wherever it was left. */
+    fun openApp(name: String, fromStart: Boolean = false) {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = packageManager.queryIntentActivities(launcher, 0)
             .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
@@ -391,6 +409,7 @@ class PhoneService : AccessibilityService() {
         val match = AppMatcher.find(name, apps)
             ?: throw ToolError("No app matches \"$name\". Installed: " + apps.map { it.first }.sorted().joinToString(", "))
         val intent = packageManager.getLaunchIntentForPackage(match) ?: throw ToolError("That app can't be opened.")
+        if (fromStart) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

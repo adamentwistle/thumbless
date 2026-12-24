@@ -1,6 +1,11 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.DeviceDefault.DayNight">
-        <item name="android:windowLightStatusBar">@bool/light</item>
+    <style name="AppTheme" parent="android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">#5AA9F5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowSplashScreenBackground">@color/ink</item>
     </style>
-    <bool name="light">true</bool>
+    <color name="ink">#040714</color>
 </resources>

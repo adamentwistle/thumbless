@@ -1,0 +1,39 @@
+package dev.agentphone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class RouteTest {
+    private fun c(label: String, id: String = "", field: Boolean = false) = Targets.Candidate(label, id, field)
+
+    @Test fun picksByNameNotByMessagePreview() {
+        val chats = listOf(c("Bob | Nadia says hi | 22:11"), c("Nadia Z | see you | 21:00"), c("Search"))
+        assertEquals(1, Targets.pick(chats, "nadia", "", false))
+        assertNull(Targets.pick(chats, "says", "", false))
+    }
+
+    @Test fun refusesToGuess() {
+        val two = listOf(c("Nadia Work"), c("Nadia Home"))
+        assertNull(Targets.pick(two, "Nadia", "", false))
+        assertEquals(1, Targets.pick(two + c("Nadia"), "Nadia Home", "", false))
+        assertEquals(2, Targets.pick(two + c("Nadia"), "Nadia", "", false))
+        assertNull(Targets.pick(two, "", "", false))
+    }
+
+    @Test fun findsFieldsWhateverIsTypedInThem() {
+        val screen = listOf(c("Send", "send"), c("old draft", "entry", true))
+        assertEquals(1, Targets.pick(screen, "Message", "", true))
+        assertEquals(0, Targets.pick(screen, "", "send", false))
+        assertNull(Targets.pick(screen + c("hint: Search", "find", true), "Message", "", true))
+    }
+
+    @Test fun routesSurviveSaving() {
+        val route = Route("send", "Send a message", "Text {person}: {text}", listOf(Step("open_app", value = "WhatsApp"), Step("tap", "{person}"), Step("type", "Message", "entry", "{text}")))
+        assertEquals(route, Route.from(org.json.JSONObject(route.toJson().toString())))
+    }
+
+    @Test(expected = ToolError::class) fun unknownActionsAreRefused() {
+        Step.from(mapOf("action" to "shell"))
+    }
+}

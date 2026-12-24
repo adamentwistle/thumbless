@@ -38,6 +38,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="Settings" />
+
         <service
             android:name=".PhoneService"
             android:exported="false"

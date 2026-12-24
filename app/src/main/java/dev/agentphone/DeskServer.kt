@@ -163,11 +163,12 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             "Have the phone do something in any app, described in plain words, e.g. \"open WhatsApp and tell Nadia I'll be home in 10 " +
                 "minutes\". The phone must be unlocked. The user is asked on the phone's screen before anything is sent, paid or deleted. " +
                 "Follow-ups within 10 minutes remember the earlier command.",
-            schema(mapOf("command" to ("string" to "What to do")), listOf("command")), readOnly = false,
+            schema(mapOf("command" to ("string" to "What to do"), "fresh" to ("boolean" to "True to ignore earlier commands")), listOf("command")), readOnly = false,
         ) { input ->
             val command = input.getString("command")
             if (command.isBlank()) throw ToolError("The command is empty.")
             if (phone.locked) throw ToolError("The phone is locked. Ask the user to unlock it first.")
+            if (input.optBoolean("fresh") && !phone.agent.busy) phone.agent.startFresh()
             if (!phone.agent.startIfIdle(command)) throw ToolError("The phone is already busy with a command. Check command_status.")
             progress(50)
         },

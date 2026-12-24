@@ -42,7 +42,7 @@ class Inbox {
         }
     }
 
-    fun clear() = synchronized(lock) { messages.clear() }
+    fun removeIf(test: (Message) -> Boolean) = synchronized(lock) { messages.removeAll(test) }
 
     companion object {
         fun isFrom(message: Message, person: String): Boolean {
