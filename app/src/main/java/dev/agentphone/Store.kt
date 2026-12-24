@@ -1,0 +1,99 @@
+package dev.agentphone
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Settings, the encrypted API key, and what the agent has learned about each app. */
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
+
+    var model: String
+        get() = prefs.getString("model", MODELS.first().first)!!
+        set(value) = prefs.edit().putString("model", value).apply()
+
+    /** Address of a Claude-compatible proxy, or null to call Anthropic directly. */
+    var server: String?
+        get() = prefs.getString("server", null)
+        set(value) = prefs.edit().putString("server", value).apply()
+
+    var askFirst: Boolean
+        get() = prefs.getBoolean("ask_first", true)
+        set(value) = prefs.edit().putBoolean("ask_first", value).apply()
+
+    var speak: Boolean
+        get() = prefs.getBoolean("speak", true)
+        set(value) = prefs.edit().putBoolean("speak", value).apply()
+
+    var apiKey: String?
+        get() = try {
+            prefs.getString("api_key", null)?.let { stored ->
+                val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
+                val cipher = Cipher.getInstance(CIPHER)
+                cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+                String(cipher.doFinal(data))
+            }
+        } catch (e: java.security.GeneralSecurityException) {
+            null // The keystore key is gone, so the user has to enter the API key again.
+        }
+        set(value) {
+            if (value == null) {
+                prefs.edit().remove("api_key").apply()
+                return
+            }
+            val cipher = Cipher.getInstance(CIPHER)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+            val data = cipher.doFinal(value.toByteArray())
+            val encoded = listOf(cipher.iv, data).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }
+            prefs.edit().putString("api_key", encoded).apply()
+        }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey("api_key", null) as? SecretKey)?.let { return it }
+        val spec = KeyGenParameterSpec.Builder(
+            "api_key", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            .apply { init(spec) }.generateKey()
+    }
+
+    private fun allLessons() = JSONObject(prefs.getString("lessons", "{}")!!)
+
+    fun lessons(pkg: String): List<String> {
+        val list = allLessons().optJSONArray(pkg) ?: return emptyList()
+        return List(list.length()) { list.getString(it) }
+    }
+
+    fun addLesson(pkg: String, lesson: String) {
+        val kept = (lessons(pkg) - lesson + lesson.take(300)).takeLast(20)
+        prefs.edit().putString("lessons", allLessons().put(pkg, JSONArray(kept)).toString()).apply()
+    }
+
+    fun lessonsText(): String {
+        val all = allLessons()
+        return all.keys().asSequence().joinToString("\n\n") { pkg ->
+            pkg + "\n" + lessons(pkg).joinToString("\n") { "• $it" }
+        }
+    }
+
+    fun clearLessons() = prefs.edit().remove("lessons").apply()
+
+    companion object {
+        private const val CIPHER = "AES/GCM/NoPadding"
+        val MODELS = listOf(
+            "claude-opus-5-5" to "Opus 5.5 (most reliable)",
+            "claude-sonnet-5-5" to "Sonnet 5.5 (half the price)",
+        )
+    }
+}

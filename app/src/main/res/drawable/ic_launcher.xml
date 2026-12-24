@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background><color android:color="#1F4E5F" /></background>
+    <foreground><inset android:drawable="@drawable/ic_mic" android:inset="32%" /></foreground>
+</adaptive-icon>
