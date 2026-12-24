@@ -14,6 +14,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** The small card on top of other apps: shows progress, the Stop button, and yes/no questions. */
 class Overlay(private val service: PhoneService) {
@@ -39,16 +41,27 @@ class Overlay(private val service: PhoneService) {
     }
 
     /** Blocks the agent's thread until the user answers. Stopping the agent interrupts the wait. */
-    fun confirm(question: String): Boolean {
+    fun confirm(question: String): Boolean = ask(question, "Yes, do it", null) == true
+
+    /** The question on screen now, if any. */
+    @Volatile var question: String? = null
+        private set
+
+    /** Null means nobody answered within [seconds]. */
+    fun ask(text: String, yes: String, seconds: Long?): Boolean? {
         val answer = CompletableFuture<Boolean>()
+        question = text
         main.post {
-            show(question, listOf("Don't" to { answer.complete(false) }, "Yes, do it" to { answer.complete(true) }), Gravity.CENTER)
+            show(text, listOf("Don't" to { answer.complete(false) }, yes to { answer.complete(true) }), Gravity.CENTER)
             status = null
         }
-        speak(question)
+        speak(text)
         try {
-            return answer.get()
+            return if (seconds == null) answer.get() else answer.get(seconds, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            return null
         } finally {
+            question = null
             main.post { hide() }
         }
     }

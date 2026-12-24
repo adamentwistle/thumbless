@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Lets the agent see and open every app that has a launcher icon. -->
     <queries>
@@ -47,6 +49,20 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/phone_service" />
+        </service>
+
+        <service
+            android:name=".MessageListener"
+            android:exported="true"
+            android:label="Agent Phone"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- Only conversations and alerts; never ongoing or silent notifications. -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting" />
         </service>
 
         <service

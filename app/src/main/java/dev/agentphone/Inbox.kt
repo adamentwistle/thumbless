@@ -1,0 +1,54 @@
+package dev.agentphone
+
+/** One message seen in a notification. [chatKey] identifies the chat it can be replied to in. */
+data class Message(
+    val id: Int, val chatKey: String, val app: String, val chat: String,
+    val sender: String, val text: String, val time: Long, val mine: Boolean,
+)
+
+/** Recent messages from the apps the user picked. Held in memory only, never written to storage. */
+class Inbox {
+    private val lock = Object()
+    private val messages = ArrayDeque<Message>()
+    private var nextId = 1
+
+    /** Notifications repeat earlier messages every time they update, so repeats are dropped. */
+    fun add(chatKey: String, app: String, chat: String, sender: String, text: String, time: Long, mine: Boolean): Message? =
+        synchronized(lock) {
+            if (messages.any { it.chatKey == chatKey && it.text == text && it.mine == mine && it.time == time }) return null
+            val message = Message(nextId++, chatKey, app, chat, sender, text, time, mine)
+            messages.addLast(message)
+            if (messages.size > 200) messages.removeFirst()
+            lock.notifyAll()
+            message
+        }
+
+    fun find(id: Int): Message? = synchronized(lock) { messages.firstOrNull { it.id == id } }
+
+    fun after(id: Int, limit: Int = 50): List<Message> = synchronized(lock) { messages.filter { it.id > id }.takeLast(limit) }
+
+    val lastId get() = synchronized(lock) { nextId - 1 }
+
+    /** Waits for something new from another person, optionally only from [person]. */
+    fun waitFor(afterId: Int, person: String?, millis: Long): List<Message> {
+        val end = System.nanoTime() + millis * 1_000_000
+        synchronized(lock) {
+            while (true) {
+                val found = messages.filter { it.id > afterId && !it.mine && (person == null || isFrom(it, person)) }
+                val left = (end - System.nanoTime()) / 1_000_000
+                if (found.isNotEmpty() || left <= 0) return found
+                lock.wait(left)
+            }
+        }
+    }
+
+    fun clear() = synchronized(lock) { messages.clear() }
+
+    companion object {
+        fun isFrom(message: Message, person: String): Boolean {
+            val wanted = person.trim()
+            return wanted.isNotEmpty() &&
+                (message.chat.contains(wanted, ignoreCase = true) || message.sender.contains(wanted, ignoreCase = true))
+        }
+    }
+}

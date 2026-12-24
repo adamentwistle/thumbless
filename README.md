@@ -25,7 +25,23 @@ The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
    server empty and use an Anthropic API key. Plain `http://` only works for `*.ts.net` names.
 4. Optional: add the Agent Phone tile to Quick Settings, to talk to it from any app.
 
+## Messages, reply alerts, and use from a computer
+
+- **Messages and reply alerts** needs notification access. Pick which apps it may read; the rest are ignored.
+  Messages are kept in memory only. After the agent sends a message it tells you when that person answers.
+- **Use from my computer** starts an MCP server on port 8766 that only answers over Tailscale. Add it to Claude Code:
+
+      claude mcp add --scope user --transport http phone http://PHONE.TAILNET.ts.net:8766/mcp \
+        --header "Authorization: Bearer A_LONG_RANDOM_KEY"
+
+  The first time it connects, the phone shows a code and asks you to allow it. The code is the first six
+  characters of the key's SHA-256: `printf %s A_LONG_RANDOM_KEY | sha256sum`.
+- If Android force-stops the app, it also switches off phone control and notification access. Turn them on again.
+
 ## Safety
+
+- Replies sent from the computer (`reply_to_message`) go out without asking on the phone. Commands run from
+  the computer (`run_command`) still ask.
 
 - Presses that look like sending, paying, deleting or calling need a yes first. `Safety.kt` checks button
   names in code, in English; for other buttons it relies on Claude marking the press as final.

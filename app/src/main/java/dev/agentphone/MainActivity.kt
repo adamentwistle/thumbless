@@ -3,10 +3,14 @@ package dev.agentphone
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.provider.Telephony
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -28,6 +32,8 @@ class MainActivity : Activity() {
     private lateinit var serviceButton: Button
     private lateinit var keyButton: Button
     private lateinit var modelButton: Button
+    private lateinit var messagesButton: Button
+    private lateinit var deskButton: Button
     private var recognizer: SpeechRecognizer? = null
 
     override fun onCreate(state: Bundle?) {
@@ -44,6 +50,8 @@ class MainActivity : Activity() {
         serviceButton = button("") { showServiceHelp() }
         keyButton = button("") { askForKey() }
         modelButton = button("") { chooseModel() }
+        messagesButton = button("") { setUpMessages() }
+        deskButton = button("") { setUpDesk() }
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -56,6 +64,8 @@ class MainActivity : Activity() {
             addView(serviceButton)
             addView(keyButton)
             addView(modelButton)
+            addView(messagesButton)
+            addView(deskButton)
             addView(toggle("Ask me before sending, paying or deleting", store.askFirst) { store.askFirst = it })
             addView(toggle("Read answers aloud", store.speak) { store.speak = it })
             addView(button("What it has learned") { showLessons() })
@@ -98,6 +108,13 @@ class MainActivity : Activity() {
         serviceButton.text = if (on) "Phone control: on" else "1. Turn on phone control"
         keyButton.text = if (store.apiKey != null) "Claude connection: " + (store.server ?: "Anthropic") else "2. Connect to Claude"
         modelButton.text = "Model: " + (Store.MODELS.firstOrNull { it.first == store.model }?.second ?: store.model)
+        val reading = store.messageApps.size
+        messagesButton.text = when {
+            MessageListener.instance == null -> "Messages and reply alerts: off"
+            reading == 0 -> "Messages: pick apps"
+            else -> "Messages: reading $reading app" + if (reading == 1) "" else "s"
+        }
+        deskButton.text = "Use from my computer: " + if (store.deskOn) "on" else "off"
         status.text = if (on && store.apiKey != null) "Ready." else "Finish the setup below first."
     }
 
@@ -186,6 +203,82 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun setUpMessages() {
+        if (MessageListener.instance == null) {
+            AlertDialog.Builder(this)
+                .setTitle("Messages and reply alerts")
+                .setMessage(
+                    "This lets Agent Phone tell you when someone replies, and lets your computer read and answer messages.\n\n" +
+                        "Android gives access to all notifications at once, but Agent Phone ignores every app except the ones you pick next. " +
+                        "Messages are kept in memory only.",
+                )
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                            ComponentName(this, MessageListener::class.java).flattenToString(),
+                        ),
+                    )
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+            return
+        }
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val sms = Telephony.Sms.getDefaultSmsPackage(this)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+            .filter { it.first != packageName }
+            .distinctBy { it.first }
+            // Likely messaging apps first, then everything else by name.
+            .sortedWith(compareBy({ it.first != sms && MESSAGING.none { word -> word in it.first } }, { it.second.lowercase() }))
+        val picked = store.messageApps.toMutableSet()
+        AlertDialog.Builder(this)
+            .setTitle("Read messages from")
+            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), BooleanArray(apps.size) { apps[it].first in picked }) { _, index, on ->
+                if (on) picked += apps[index].first else picked -= apps[index].first
+            }
+            .setPositiveButton("Save") { _, _ ->
+                MessageListener.forget() // Drop anything held from an app that was just unticked.
+                store.messageApps = picked
+                refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun setUpDesk() {
+        val service = PhoneService.instance ?: return showServiceHelp()
+        val dialog = AlertDialog.Builder(this).setTitle("Use from my computer")
+        if (!store.deskOn) {
+            dialog.setMessage(
+                "Lets Claude on your computer read and answer messages from the apps you picked, and run commands on this phone.\n\n" +
+                    "It only works over Tailscale, and each computer has to be allowed here first. Replies you send from the computer go out without asking on the phone.",
+            )
+                .setPositiveButton("Turn on") { _, _ ->
+                    store.deskOn = true
+                    service.desk.start()
+                    refresh()
+                    askToStayAwake()
+                }
+                .setNegativeButton("Cancel", null)
+        } else {
+            val count = store.pairedKeys.size
+            dialog.setMessage("On, at port ${DeskServer.PORT}. Computers allowed: $count.")
+                .setPositiveButton("Close", null)
+                .setNegativeButton("Turn off") { _, _ -> store.deskOn = false; service.desk.stop(); refresh() }
+                .setNeutralButton("Forget computers") { _, _ -> store.pairedKeys = emptySet() }
+        }
+        dialog.show()
+    }
+
+    /** Without this, Android cuts the app off from the network when the phone has been idle a while. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askToStayAwake() {
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+    }
+
     private fun askForKey() {
         val field = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -261,5 +354,6 @@ class MainActivity : Activity() {
 
     companion object {
         const val ACTION_LISTEN = "dev.agentphone.LISTEN"
+        private val MESSAGING = listOf("whatsapp", "messag", "telegram", "signal", "securesms", "discord", "slack", "viber", "wechat", "tencent.mm")
     }
 }

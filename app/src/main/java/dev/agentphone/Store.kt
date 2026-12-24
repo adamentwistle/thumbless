@@ -25,6 +25,21 @@ class Store(context: Context) {
         get() = prefs.getString("server", null)
         set(value) = prefs.edit().putString("server", value).apply()
 
+    /** Whether the user's computer may connect. */
+    var deskOn: Boolean
+        get() = prefs.getBoolean("desk_on", false)
+        set(value) = prefs.edit().putBoolean("desk_on", value).apply()
+
+    /** Hashes of the keys of computers the user approved. */
+    var pairedKeys: Set<String>
+        get() = prefs.getStringSet("paired", emptySet())!!.toSet()
+        set(value) = prefs.edit().putStringSet("paired", value).apply()
+
+    /** Packages whose message notifications may be read. */
+    var messageApps: Set<String>
+        get() = prefs.getStringSet("message_apps", emptySet())!!.toSet()
+        set(value) = prefs.edit().putStringSet("message_apps", value).apply()
+
     var askFirst: Boolean
         get() = prefs.getBoolean("ask_first", true)
         set(value) = prefs.edit().putBoolean("ask_first", value).apply()

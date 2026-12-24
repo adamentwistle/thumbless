@@ -10,8 +10,8 @@ android {
         applicationId = "dev.agentphone"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -25,4 +25,5 @@ android {
 dependencies {
     implementation("com.anthropic:anthropic-java:3.27.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

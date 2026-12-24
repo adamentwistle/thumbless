@@ -30,6 +30,8 @@ class PhoneService : AccessibilityService() {
         private set
     lateinit var agent: Agent
         private set
+    lateinit var desk: DeskServer
+        private set
 
     @Volatile private var lastEventAt = 0L
     private var elements = mapOf<Int, Element>()
@@ -37,8 +39,23 @@ class PhoneService : AccessibilityService() {
 
     override fun onServiceConnected() {
         overlay = Overlay(this)
-        agent = Agent(this, Store(this))
+        val store = Store(this)
+        agent = Agent(this, store)
+        desk = DeskServer(this, store)
         instance = this
+        if (store.deskOn) desk.start()
+    }
+
+    /** Someone the user is waiting on has written. */
+    fun replyArrived(message: Message) {
+        val who = if (message.sender == message.chat) message.sender else "${message.sender} in ${message.chat}"
+        agent.tellLater("$who wrote in ${message.app}: “${message.text}”")
+        // Don't read private messages aloud from a locked phone, or cover a running command's Stop button.
+        when {
+            locked -> overlay.speak("${message.sender} replied")
+            agent.busy || overlay.question != null -> overlay.speak("${message.sender} replied")
+            else -> overlay.result("$who replied: ${message.text}")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -49,6 +66,7 @@ class PhoneService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        desk.stop()
         agent.stop()
         overlay.destroy()
         return super.onUnbind(intent)
