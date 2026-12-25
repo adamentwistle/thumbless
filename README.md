@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/adamentwistle/agent-phone-use/releases/latest"><b>Download the APK</b></a>
+  <a href="https://github.com/adamentwistle/thumbless/releases/latest"><b>Download the APK</b></a>
   &nbsp;·&nbsp; <a href="#get-started">Get started</a>
   &nbsp;·&nbsp; <a href="#use-it-from-your-computer">Use it from your computer</a>
   &nbsp;·&nbsp; <a href="#privacy-and-safety">Privacy and safety</a>
@@ -79,7 +79,7 @@ integration, and it can find its way around ones it has never seen.
 You need a phone with **Android 13 or later**, and either an [Anthropic API key](https://platform.claude.com) or your own
 Claude-compatible server. You pay your provider for what you use.
 
-1. Download the APK from the [latest release](https://github.com/adamentwistle/agent-phone-use/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser.
+1. Download the APK from the [latest release](https://github.com/adamentwistle/thumbless/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser.
 2. Open Thumbless. Setup has four steps, one for each finger:
 
    | Step | Why |

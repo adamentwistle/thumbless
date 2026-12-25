@@ -17,5 +17,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "agent-phone-use"
+rootProject.name = "thumbless"
 include(":app")
