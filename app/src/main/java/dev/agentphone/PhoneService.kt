@@ -269,8 +269,10 @@ class PhoneService : AccessibilityService() {
     }
 
     /** Waits for a named thing to appear, for when a route runs ahead of the screen. */
-    fun waitFor(target: String, id: String, field: Boolean, maxMs: Long = 8000): Element {
-        val end = SystemClock.uptimeMillis() + maxMs
+    fun waitFor(target: String, id: String, field: Boolean, lookFurther: Boolean = false, maxMs: Long = 8000): Element {
+        var end = SystemClock.uptimeMillis() + maxMs
+        var scrollAt = SystemClock.uptimeMillis() + 2500
+        var scrolls = 0
         while (true) {
             describeScreen()
             val now = elements.values.toList()
@@ -278,6 +280,17 @@ class PhoneService : AccessibilityService() {
                 Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable)
             }
             Targets.pick(candidates, target, id, field)?.let { return now[it] }
+            if (lookFurther && scrolls < 8 && SystemClock.uptimeMillis() > scrollAt) {
+                // It has had time to load, so it is probably further down.
+                try {
+                    scroll(null, "down")
+                    scrolls++
+                    end = maxOf(end, SystemClock.uptimeMillis() + 1500)
+                    continue
+                } catch (e: ToolError) {
+                    scrolls = 8 // Reached the bottom.
+                }
+            }
             if (SystemClock.uptimeMillis() > end) {
                 throw ToolError("Could not find one clear match for \"${target.ifEmpty { id }}\".")
             }
@@ -299,9 +312,11 @@ class PhoneService : AccessibilityService() {
         var node: AccessibilityNodeInfo? = element.node
         while (node != null && !(if (long) node.isLongClickable else node.isClickable)) node = node.parent
         if (node?.performAction(action) == true) return
-        val bounds = Rect().also { element.node.getBoundsInScreen(it) }
-        if (bounds.isEmpty) throw ToolError("That element is not on screen.")
-        gesture(bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterX(), bounds.exactCenterY(), if (long) 700 else 60)
+        val seen = visibleBox(element.node)
+        if (seen.size == 0L) throw ToolError("That element is not on screen. Scroll to it first.")
+        val x = (seen.left + seen.right) / 2f
+        val y = (seen.top + seen.bottom) / 2f
+        gesture(x, y, x, y, if (long) 700 else 60)
     }
 
     fun tapAt(x: Int, y: Int) = (x * shotScale to y * shotScale).let { (px, py) -> gesture(px, py, px, py, 60) }
@@ -311,6 +326,11 @@ class PhoneService : AccessibilityService() {
         overlay.whileHidden { touch(x1, y1, x2, y2, ms) }
 
     private fun touch(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
+        // Android throws on touches outside the screen, so tell the model instead.
+        val screen = screenBox()
+        if (minOf(x1, x2) < screen.left || maxOf(x1, x2) >= screen.right || minOf(y1, y2) < screen.top || maxOf(y1, y2) >= screen.bottom) {
+            throw ToolError("That point is off the screen.")
+        }
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val done = CompletableFuture<Boolean>()
         val started = dispatchGesture(
@@ -360,10 +380,6 @@ class PhoneService : AccessibilityService() {
     }
 
     fun scroll(element: Element?, direction: String) {
-        val target = element?.node
-            ?: elements.values.map { it.node }.filter { it.isScrollable }.maxByOrNull { node ->
-                Rect().also { node.getBoundsInScreen(it) }.let { it.width().toLong() * it.height() }
-            }
         val action = when (direction) {
             "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
             "up" -> AccessibilityAction.ACTION_SCROLL_UP
@@ -371,22 +387,33 @@ class PhoneService : AccessibilityService() {
             "right" -> AccessibilityAction.ACTION_SCROLL_RIGHT
             else -> throw ToolError("direction must be up, down, left or right")
         }
-        if (target?.performAction(action.id) == true) return
-        val area = Rect()
-        if (target != null) target.getBoundsInScreen(area) else rootInActiveWindow?.getBoundsInScreen(area)
-        if (area.isEmpty) throw ToolError("Nothing to scroll here.")
-        val dx = area.width() * 0.3f
-        val dy = area.height() * 0.3f
-        val (sx, sy) = when (direction) {
-            "down" -> 0f to dy
-            "up" -> 0f to -dy
-            "right" -> dx to 0f
-            else -> -dx to 0f
+        val before = screenText()
+        // Biggest visible first. A page often holds several: a pager that only goes sideways, a list inside it.
+        val targets = if (element != null) listOf(element.node) else elements.values.map { it.node }
+            .filter { it.isScrollable && it.refresh() }.sortedByDescending { visibleBox(it).size }
+        val target = targets.firstOrNull { action in it.actionList }
+        if (target?.performAction(action.id) == true) {
+            settle(1500)
+            if (screenText() != before) return
         }
-        val cx = area.exactCenterX()
-        val cy = area.exactCenterY()
-        gesture(cx + sx, cy + sy, cx - sx, cy - sy, 350)
+        // The app didn't say it can scroll that way, or said so and didn't, so swipe like a finger would.
+        val box = (element?.node ?: target)?.let(::visibleBox)?.takeIf { it.size > 0 } ?: screenBox()
+        val swipe = Swipe.within(box, screenBox(), direction) ?: Swipe.within(screenBox(), screenBox(), direction)!!
+        gesture(swipe.x1, swipe.y1, swipe.x2, swipe.y2, 350)
+        settle(1500)
+        if (screenText() == before) throw ToolError("Nothing moved. It may already be at the end, or a different part of the screen scrolls.")
     }
+
+    private fun screenText(): String {
+        describeScreen()
+        return elements.values.joinToString("\n") { it.label }
+    }
+
+    private fun screenBox() = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        .let { Box(it.left, it.top, it.right, it.bottom) }
+
+    private fun visibleBox(node: AccessibilityNodeInfo) =
+        Rect().also { node.getBoundsInScreen(it) }.let { Box(it.left, it.top, it.right, it.bottom) }.inside(screenBox())
 
     fun press(button: String) {
         val action = when (button) {
@@ -443,5 +470,38 @@ object AppMatcher {
             { it.first.lowercase().contains(wanted) },
         )
         return tests.firstNotNullOfOrNull { test -> apps.filter(test).minByOrNull { it.first.length }?.second }
+    }
+}
+
+data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width get() = maxOf(0, right - left)
+    val height get() = maxOf(0, bottom - top)
+    val size get() = width.toLong() * height
+
+    fun inside(other: Box) = Box(maxOf(left, other.left), maxOf(top, other.top), minOf(right, other.right), minOf(bottom, other.bottom))
+}
+
+data class Swipe(val x1: Float, val y1: Float, val x2: Float, val y2: Float) {
+    companion object {
+        /**
+         * A swipe inside the part of [area] that is on screen. Apps report areas that run past the
+         * screen, and touches near its edges belong to the phone (back, home, notifications).
+         */
+        fun within(area: Box, screen: Box, direction: String): Swipe? {
+            val marginX = screen.width / 12
+            val marginY = screen.height / 12
+            val safe = area.inside(Box(screen.left + marginX, screen.top + marginY, screen.right - marginX, screen.bottom - marginY))
+            if (safe.width < 40 || safe.height < 40) return null
+            val x = (safe.left + safe.right) / 2f
+            val y = (safe.top + safe.bottom) / 2f
+            val dx = safe.width * 0.35f
+            val dy = safe.height * 0.35f
+            return when (direction) {
+                "down" -> Swipe(x, y + dy, x, y - dy)
+                "up" -> Swipe(x, y - dy, x, y + dy)
+                "right" -> Swipe(x + dx, y, x - dx, y)
+                else -> Swipe(x - dx, y, x + dx, y)
+            }
+        }
     }
 }

@@ -7,9 +7,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -41,7 +38,7 @@ class MainActivity : Activity() {
     private lateinit var light: LightView
     private lateinit var heard: TextView
     private lateinit var hint: TextView
-    private var recognizer: SpeechRecognizer? = null
+    private var dictation: Dictation? = null
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -285,7 +282,11 @@ class MainActivity : Activity() {
             setShadowLayer(dp(14).toFloat(), 0f, 0f, Color.argb(90, 20, 10, 50))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        hint = Look.text(this, "", 16f, 550).apply { gravity = Gravity.CENTER }
+        hint = Look.text(this, "", 16f, 550).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(32), 0, dp(32), 0)
+            setLineSpacing(0f, 1.2f)
+        }
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -311,8 +312,8 @@ class MainActivity : Activity() {
     }
 
     private fun stopListening() {
-        recognizer?.destroy()
-        recognizer = null
+        dictation?.stop()
+        dictation = null
         light.level = 0f
         listening.visibility = View.GONE
     }
@@ -321,8 +322,9 @@ class MainActivity : Activity() {
     private fun failListening(message: String) {
         hint.text = message
         light.level = 0f
-        val finished = recognizer
-        listening.postDelayed({ if (recognizer === finished) stopListening() }, 2200)
+        val finished = dictation
+        val reading = if (message.length > 60) 7000L else 2200L
+        listening.postDelayed({ if (dictation === finished) stopListening() }, reading)
     }
 
     private fun listen() {
@@ -334,50 +336,15 @@ class MainActivity : Activity() {
         stopListening()
         listening.visibility = View.VISIBLE
         heard.text = ""
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            failListening("This phone has no speech recognition. Type instead.")
-            return
-        }
         hint.text = "Getting ready"
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { hint.text = "Listening" }
-                override fun onPartialResults(results: Bundle) { best(results)?.let { heard.text = it } }
-                override fun onRmsChanged(level: Float) { light.level = ((level + 2) / 12).coerceIn(0f, 1f) }
-                override fun onResults(results: Bundle) {
-                    val said = best(results)
-                    if (said == null) {
-                        failListening("I didn't catch that")
-                    } else {
-                        heard.text = said
-                        submit(said)
-                    }
-                }
-                override fun onError(error: Int) = failListening(
-                    when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't catch that"
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs the internet"
-                        else -> "Speech recognition failed (code $error). Type instead."
-                    },
-                )
-                override fun onBeginningOfSpeech() {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { hint.text = "Got it"; light.level = 0f }
-                override fun onEvent(type: Int, params: Bundle?) {}
-            })
-            startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    // Multi-step commands have pauses in them; don't cut the user off at the first one.
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500),
-            )
-        }
+        dictation = Dictation(this, store, object : Dictation.Events {
+            override fun onListening() { hint.text = "Listening" }
+            override fun onWords(text: String) { heard.text = text }
+            override fun onLevel(level: Float) { light.level = level }
+            override fun onDone(text: String) { heard.text = text; submit(text) }
+            override fun onFailed(message: String) = failListening(message)
+        }).also { it.start() }
     }
-
-    private fun best(results: Bundle) =
-        results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.ifBlank { null }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) listen()

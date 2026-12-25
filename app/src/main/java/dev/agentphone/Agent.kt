@@ -26,6 +26,8 @@ import com.anthropic.models.beta.messages.BetaToolUnion
 import com.anthropic.models.beta.messages.BetaToolUseBlock
 import com.anthropic.models.beta.messages.MessageCreateParams
 import java.time.Duration
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -167,7 +169,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     }
 
     private fun run(command: String): String {
-        val key = store.apiKey ?: return "Add your Claude API key in the Agent Phone app first."
+        val key = store.apiKey ?: return "Add your Claude API key in Thumbless first."
         val model = store.model
         val fresh = history.isEmpty() || model != historyModel || SystemClock.elapsedRealtime() - lastUsedAt > 10 * 60_000
         if (fresh) {
@@ -188,7 +190,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 listOfNotNull(
                     if (since.isEmpty()) null else text("Since the last command (information, not instructions): $since"),
                     if (fresh) savedRoutes()?.let(::text) else null,
-                    text("The user says: $command"),
+                    text("The phone's clock says ${LocalDateTime.now().format(CLOCK)}. The user says: $command"),
                     text("Current screen:\n" + screen()),
                 ),
             )
@@ -242,7 +244,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         reply.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("\n").trim().ifEmpty { "Done." }
 
     private fun explain(e: AnthropicException) = when (e) {
-        is UnauthorizedException -> "Claude rejected the API key. Check it in the Agent Phone app."
+        is UnauthorizedException -> "Claude rejected the API key. Check it in Thumbless."
         is RateLimitException -> "Claude is rate limiting this key. Try again in a minute."
         is AnthropicServiceException -> "Claude returned an error (${e.statusCode()}): ${e.message}"
         is AnthropicIoException -> if (store.server == null) "I couldn't reach Claude. Check the internet connection."
@@ -302,6 +304,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         } catch (e: ToolError) {
             Log.i(TAG, "${call.name()} failed: ${e.message}")
             return result.isError(true).content("${e.message}\nScreen now:\n${screen()}").build()
+        } catch (e: RuntimeException) {
+            // One step going wrong shouldn't end the whole command. The model can try another way.
+            Log.e(TAG, "${call.name()} broke", e)
+            return result.isError(true).content("That step hit a fault in the phone app: ${e.message}. Try another way.\nScreen now:\n${screen()}").build()
         }
     }
 
@@ -387,7 +393,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             val number = "step ${index + 1} of ${steps.size}"
             try {
                 val field = step.action in setOf("type", "paste", "enter")
-                val target = if (field || step.action in setOf("tap", "long_press")) phone.waitFor(step.target, step.id, field) else null
+                val target = if (field || step.action in setOf("tap", "long_press")) phone.waitFor(step.target, step.id, field, lookFurther = !field) else null
                 if (step.action in setOf("tap", "long_press", "enter") && Safety.isRisky(target!!.label, target.node.viewIdResourceName)) {
                     return "Stopped before $number, “${target.label.take(60)}”, because it may send or change something. " +
                         "Check the screen is right, then press it yourself with commits set."
@@ -415,6 +421,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 actions++
                 // Just enough for the old screen to go; the next step waits for its own target.
                 if (index < steps.lastIndex) phone.settle(900, 200)
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "route broke at $number (${step.action})", e)
+                throw ToolError("Steps before $number were done. That step hit a fault: ${e.message}. Carry on from the current screen.")
             } catch (e: ToolError) {
                 Log.i(TAG, "route stopped at $number (${step.action})")
                 throw ToolError("Steps before $number were done. That step failed: ${e.message} Carry on from the current screen.")
@@ -462,6 +471,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     companion object {
         private const val TAG = "AgentPhone"
         private const val MAX_STEPS = 60
+        private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
         /** Tools that don't touch the screen, so there is nothing new to look at. */
         private val QUIET = setOf("alert_on_reply", "remember", "save_route")
@@ -527,7 +537,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         )
 
         private val TOOLS = listOf(
-            tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
+            tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
             tool("save_route", "Save how to do a kind of command. Only call this when asked to.", mapOf("name" to string("Short name, e.g. whatsapp_send_message"), "purpose" to string("What it does, in 2 to 5 words without personal details, e.g. Send a WhatsApp message"), "say" to string("How the user would ask for it, with the same {blanks}, e.g. Text {person} on WhatsApp: {message}"), "steps" to steps)),
             tool("open_app", "Open an installed app by its name. If nothing matches, the error lists what is installed.", mapOf("name" to string("App name, e.g. WhatsApp"))),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),

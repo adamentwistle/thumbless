@@ -17,8 +17,10 @@ class Store(context: Context) {
     private val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
 
     var model: String
-        get() = prefs.getString("model", MODELS.first().first)!!
+        get() = prefs.getString("model", null)?.takeIf { saved -> models().any { it.first == saved } } ?: MODELS.first().first
         set(value) = prefs.edit().putString("model", value).apply()
+
+    fun models() = if (server == null) MODELS else MODELS + PROXY_MODELS
 
     /** Address of a Claude-compatible proxy, or null to call Anthropic directly. */
     var server: String?
@@ -47,6 +49,25 @@ class Store(context: Context) {
     var speak: Boolean
         get() = prefs.getBoolean("speak", true)
         set(value) = prefs.edit().putBoolean("speak", value).apply()
+
+    /** Name of the chosen voice; empty means the most natural one available. */
+    var voice: String
+        get() = prefs.getString("voice", "")!!
+        set(value) = prefs.edit().putString("voice", value).apply()
+
+    var voiceSpeed: Float
+        get() = prefs.getFloat("voice_speed", 1f)
+        set(value) = prefs.edit().putFloat("voice_speed", value).apply()
+
+    /** The speech service that last worked, tried first next time. */
+    var speechService: String
+        get() = prefs.getString("speech_service", "")!!
+        set(value) = prefs.edit().putString("speech_service", value).apply()
+
+    /** Why dictation last failed, so Settings can show it. Empty when it is fine. */
+    var speechProblem: String
+        get() = prefs.getString("speech_problem", "")!!
+        set(value) = prefs.edit().putString("speech_problem", value).apply()
 
     var apiKey: String?
         get() = try {
@@ -123,6 +144,14 @@ class Store(context: Context) {
             "claude-sonnet-5-6" to "Sonnet 5.6 (recommended)",
             "claude-opus-5-6" to "Opus 5.6 (most capable)",
             "claude-haiku-5-5" to "Haiku 5.5 (cheapest, slower on long jobs)",
+        )
+
+        /** Only offered with a proxy, because Anthropic's own service doesn't have them. */
+        val PROXY_MODELS = listOf(
+            "gpt-6.3-astra" to "GPT-6.3 Astra",
+            "gpt-6.2-sol" to "GPT-6.2 Sol",
+            "gpt-6.1-terra" to "GPT-6.1 Terra",
+            "gpt-6-luna" to "GPT-6 Luna",
         )
     }
 }

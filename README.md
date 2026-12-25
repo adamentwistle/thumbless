@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# agent-phone-use
+# Thumbless
 
 An Android app that carries out spoken or typed commands in any app on the phone, for example
 "open this website, copy the link, send it to Sam on WhatsApp and ask what they think".
@@ -19,11 +19,11 @@ The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
 ## Set up on the phone
 
 1. Install the APK.
-2. In the app, tap **Turn on phone control** and switch on Agent Phone. If Android says the setting is
-   restricted, go to Settings > Apps > Agent Phone, open the menu, and choose **Allow restricted settings**.
+2. In the app, tap **Turn on phone control** and switch on Thumbless. If Android says the setting is
+   restricted, go to Settings > Apps > Thumbless, open the menu, and choose **Allow restricted settings**.
 3. Tap **Connect to Claude**. Give a Claude-compatible proxy's Tailscale address and key, or leave the
    server empty and use an Anthropic API key. Plain `http://` only works for `*.ts.net` names.
-4. Optional: add the Agent Phone tile to Quick Settings, to talk to it from any app.
+4. Optional: add the Thumbless tile to Quick Settings, to talk to it from any app.
 
 ## Models
 

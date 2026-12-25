@@ -200,8 +200,8 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
     }
 
     private fun needListener() {
-        if (MessageListener.instance == null) throw ToolError("Notification access is off. The user can turn it on in the Agent Phone app.")
-        if (store.messageApps.isEmpty()) throw ToolError("No messaging apps are picked. The user can pick them in the Agent Phone app.")
+        if (MessageListener.instance == null) throw ToolError("Notification access is off. The user can turn it on in Thumbless.")
+        if (store.messageApps.isEmpty()) throw ToolError("No messaging apps are picked. The user can pick them in Thumbless.")
     }
 
     private fun list(messages: List<Message>): String {

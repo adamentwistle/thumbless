@@ -27,6 +27,7 @@ import android.widget.Toast
 class SettingsActivity : Activity() {
     private lateinit var store: Store
     private lateinit var column: LinearLayout
+    private var speaker: Speaker? = null
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -54,6 +55,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        speaker = Speaker(this, store) { refresh() } // Voice names only load once the engine is up.
         refresh()
     }
 
@@ -72,9 +74,11 @@ class SettingsActivity : Activity() {
             row("Claude", if (connected) store.server ?: "Connected to Anthropic" else "Add a connection", needed = !connected) { askForKey() }
         }
         group("How it behaves") {
-            row("Model", Store.MODELS.firstOrNull { it.first == store.model }?.second ?: store.model) { chooseModel() }
+            row("Model", store.models().firstOrNull { it.first == store.model }?.second ?: store.model) { chooseModel() }
             toggle("Ask before sending, paying or deleting", store.askFirst) { store.askFirst = it }
             toggle("Read answers aloud", store.speak) { store.speak = it }
+            row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed)) { chooseVoice() }
+            if (store.speechProblem.isNotEmpty()) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
             val known = store.routes().size
             row("What it has learned", if (known == 0) "Nothing yet" else if (known == 1) "1 thing it can do faster" else "$known things it can do faster") { showLessons() }
         }
@@ -171,9 +175,9 @@ class SettingsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Phone control")
             .setMessage(
-                "On the next screen, open Agent Phone (it may be under Installed or Downloaded apps) and switch it on.\n\n" +
-                    "While a command is running, what is on your screen is sent to Anthropic so Claude can choose the next step. Nothing is sent at other times.\n\n" +
-                    "If Android says the setting is restricted: open Settings > Apps > Agent Phone, use the menu at the top right, choose Allow restricted settings, then come back here.",
+                "On the next screen, open Thumbless (it may be under Installed or Downloaded apps) and switch it on.\n\n" +
+                    "While a command is running, what is on your screen is sent to the AI model you picked so it can choose the next step. Nothing is sent at other times.\n\n" +
+                    "If Android says the setting is restricted: open Settings > Apps > Thumbless, use the menu at the top right, choose Allow restricted settings, then come back here.",
             )
             .setPositiveButton("Open settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             .setNegativeButton("Not now", null)
@@ -185,8 +189,8 @@ class SettingsActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("Messages and reply alerts")
                 .setMessage(
-                    "This lets Agent Phone tell you when someone replies, and lets your computer read and answer messages.\n\n" +
-                        "Android gives access to all notifications at once, but Agent Phone ignores every app except the ones you pick next. " +
+                    "This lets Thumbless tell you when someone replies, and lets your computer read and answer messages.\n\n" +
+                        "Android gives access to all notifications at once, but Thumbless ignores every app except the ones you pick next. " +
                         "Messages are kept in memory only.",
                 )
                 .setPositiveButton("Open settings") { _, _ ->
@@ -297,11 +301,70 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    // ---- Voice ----
+
+    private fun speaker() = speaker ?: Speaker(this, store).also { speaker = it }
+
+    override fun onStop() {
+        speaker?.close()
+        speaker = null
+        super.onStop()
+    }
+
+    /** "en-gb-x-gbb-network" means little to anyone, so say what it is and number it. */
+    private fun voiceName(name: String): String {
+        val voices = speaker().voices()
+        val voice = voices.firstOrNull { it.name == name } ?: return "Chosen voice"
+        val number = voices.filter { it.locale == voice.locale }.indexOf(voice) + 1
+        return "${voice.locale.displayCountry.ifEmpty { voice.locale.displayName }} $number" + if (voice.isNetworkConnectionRequired) " (online)" else ""
+    }
+
+    private fun speedName(speed: Float) = SPEEDS.firstOrNull { it.first == speed }?.second ?: "normal speed"
+
+    private fun chooseVoice() {
+        val voices = speaker().voices()
+        if (voices.isEmpty()) {
+            Toast.makeText(this, "Voices are still loading, or none are installed. Try again in a moment.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val before = store.voice
+        val names = listOf("Most natural available") + voices.map { voiceName(it.name) }
+        AlertDialog.Builder(this)
+            .setTitle("Voice")
+            .setSingleChoiceItems(names.toTypedArray(), voices.indexOfFirst { it.name == before } + 1) { _, index ->
+                store.voice = if (index == 0) "" else voices[index - 1].name
+                speaker().say("Done. I sent it, and I'll tell you when they reply.")
+            }
+            .setPositiveButton("Save") { _, _ -> refresh() }
+            .setNeutralButton("Speed") { _, _ -> chooseSpeed() }
+            .setNegativeButton("Cancel") { _, _ -> store.voice = before; refresh() }
+            .setOnCancelListener { store.voice = before; refresh() }
+            .show()
+    }
+
+    private fun chooseSpeed() {
+        AlertDialog.Builder(this)
+            .setTitle("Speed")
+            .setSingleChoiceItems(SPEEDS.map { it.second.replaceFirstChar(Char::uppercase) }.toTypedArray(), SPEEDS.indexOfFirst { it.first == store.voiceSpeed }) { _, index ->
+                store.voiceSpeed = SPEEDS[index].first
+                speaker().say("This is how fast I'll talk.")
+            }
+            .setPositiveButton("Save") { _, _ -> refresh() }
+            .show()
+    }
+
+    /** The phone's own screen for picking a speech service and downloading languages. */
+    private fun openVoiceInput() = try {
+        startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+    } catch (e: android.content.ActivityNotFoundException) {
+        startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+
     private fun chooseModel() {
         AlertDialog.Builder(this)
             .setTitle("Model")
-            .setItems(Store.MODELS.map { it.second }.toTypedArray()) { _, index ->
-                store.model = Store.MODELS[index].first
+            .setItems(store.models().map { it.second }.toTypedArray()) { _, index ->
+                store.model = store.models()[index].first
                 refresh()
             }
             .show()
@@ -321,6 +384,7 @@ class SettingsActivity : Activity() {
     }
 
     companion object {
+        private val SPEEDS = listOf(0.85f to "slower", 1f to "normal speed", 1.15f to "a bit faster", 1.3f to "faster", 1.5f to "much faster")
         private val MESSAGING = listOf("whatsapp", "messag", "telegram", "signal", "securesms", "discord", "slack", "viber", "wechat", "tencent.mm")
     }
 }

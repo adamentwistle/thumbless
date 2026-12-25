@@ -6,7 +6,6 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -24,8 +23,8 @@ class Overlay(private val service: PhoneService) {
     private var status: TextView? = null
     private var rim: View? = null
     private var showingResult = false
-    private var ttsReady = false
-    private val tts = TextToSpeech(service) { ttsReady = it == TextToSpeech.SUCCESS }
+    private val store = Store(service)
+    private val speaker = Speaker(service, store)
 
     fun progress(text: String) = main.post {
         showRim()
@@ -82,7 +81,7 @@ class Overlay(private val service: PhoneService) {
     }
 
     fun speak(text: String) {
-        if (ttsReady && Store(service).speak) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "agent")
+        if (store.speak) main.post { speaker.say(text) }
     }
 
     /** Clears a finished task's card, but never a question or a running task. */
@@ -98,7 +97,7 @@ class Overlay(private val service: PhoneService) {
     }
 
     fun destroy() {
-        tts.shutdown()
+        speaker.close()
         main.post { hide(); hideRim() }
     }
 
