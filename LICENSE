@@ -1,0 +1,63 @@
+Thumbless Licence, version 1.0
+
+Copyright (c) 2026 Adam Entwistle. All rights reserved, except as set out below.
+
+This is not an open source licence. In short: use the app freely, read the
+code, and help improve it here, but don't reuse the code elsewhere. The short
+version is a guide only; the terms below are what apply.
+
+1. Using the app
+
+   You may download, install and use Thumbless free of charge, for any lawful
+   purpose, including at work. You may also build it from this repository,
+   without changes, for your own use on the same terms.
+
+2. Reading the code and contributing
+
+   You may read the source code. You may also fork this repository on GitHub,
+   and copy, change, build and run the code privately, for the sole purpose of
+   preparing, testing and submitting contributions to this repository.
+
+3. What is not allowed
+
+   Except as sections 1 and 2 allow, or with the copyright holder's written
+   permission, you may not:
+
+   a. use the code, or any substantial part of it, in another project,
+      product or service;
+   b. publish, distribute, sell, rent or sublicense the code or the app,
+      whether changed or not; or
+   c. remove or change copyright or licence notices.
+
+   Linking to this repository or its releases is always fine. Nothing here
+   limits rights you have by law or under GitHub's Terms of Service.
+
+4. Contributions
+
+   When you submit a contribution, you keep the copyright in it. You grant the
+   copyright holder a perpetual, worldwide, non-exclusive, royalty-free,
+   irrevocable licence, including under any patents you hold that it would
+   otherwise infringe, to use, copy, change, publish, distribute, sublicense
+   and relicense it as part of Thumbless, under these or any other terms. You
+   confirm that you have the right to do so.
+
+5. Other people's work
+
+   Third-party software, models and fonts are covered by their own licences,
+   not this one. The Hanken Grotesk typeface is under the SIL Open Font
+   License 1.1; see app/licenses.
+
+6. Ending
+
+   These permissions end if you break these terms. They come back if you stop
+   and put it right within 30 days of being told.
+
+7. No warranty and no liability
+
+   THUMBLESS IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING ANY WARRANTY OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE OR NON-INFRINGEMENT. IT CONTROLS REAL DEVICES AND
+   ACCOUNTS AND CAN MAKE MISTAKES. TO THE FULLEST EXTENT THE LAW ALLOWS, THE
+   COPYRIGHT HOLDER AND CONTRIBUTORS ARE NOT LIABLE FOR ANY CLAIM, LOSS OR
+   DAMAGE ARISING FROM THE APP, THE CODE, OR ANY ACTION TAKEN BY THE APP OR
+   THE AI MODELS IT USES.

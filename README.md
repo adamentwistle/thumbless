@@ -7,6 +7,7 @@
   &nbsp;·&nbsp; <a href="#get-started">Get started</a>
   &nbsp;·&nbsp; <a href="#use-it-from-your-computer">Use it from your computer</a>
   &nbsp;·&nbsp; <a href="#privacy-and-safety">Privacy and safety</a>
+  &nbsp;·&nbsp; <a href="#contributing-and-licence">Contributing</a>
   &nbsp;·&nbsp; <a href="#disclaimer">Disclaimer</a>
 </p>
 
@@ -230,6 +231,13 @@ the released version first.
 - **Why isn't it on Google Play?** Play doesn't allow apps to use the accessibility permission for AI-planned actions.
 
 </details>
+
+## Contributing and licence
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how.
+
+The app is free to use, including at work. The code is here to read and improve, but **not to reuse in other projects or
+redistribute**. The [licence](LICENSE) has the full terms.
 
 ## Thanks
 
