@@ -18,6 +18,10 @@
   <img src="https://img.shields.io/badge/status-experimental-FF9EC4?style=flat-square" alt="Experimental">
 </p>
 
+<p align="center">
+  <a href="https://github.com/adamentwistle/thumbless/blob/main/assets/readme/thumbless.mp4"><img src="assets/readme/video-cover.jpg" width="100%" alt="Watch the 38-second video"></a>
+</p>
+
 ## Picking up your phone is the easiest way to lose your focus
 
 You only meant to answer one message. But the message is behind a lock screen full of other messages, inside an app built
