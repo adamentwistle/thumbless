@@ -8,9 +8,11 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.GenerationConfig
@@ -25,9 +27,13 @@ import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -41,10 +47,10 @@ object SpeechPack {
     private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
     const val SIZE = "610 MB"
 
-    private class Part(val folder: String, val path: String, val sha256: String)
+    internal class Part(val folder: String, val path: String, val sha256: String)
 
     private val PARTS = listOf(
-        Part("hear", "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc"),
+        Part("hear", "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"),
         Part("speak", "tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2", "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"),
         Part("notice", "asr-models/silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
     )
@@ -52,14 +58,9 @@ object SpeechPack {
     private val WAKE = Part("wake", "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2", "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a")
     const val WAKE_SIZE = "18 MB"
 
-    private val worker = Executors.newSingleThreadExecutor()
-
-    /** What is happening now, or null when nothing is. */
-    @Volatile var progress: String? = null
-        private set
-    @Volatile var problem: String? = null
-        private set
-    @Volatile private var cancelled = false
+    /** The two downloads run side by side, so the small one never waits for the big one. */
+    val speech = Job(PARTS)
+    val wake = Job(listOf(WAKE))
 
     fun home(context: Context) = File(context.noBackupFilesDir, "speech")
 
@@ -68,82 +69,154 @@ object SpeechPack {
 
     fun wakeReady(context: Context) = File(home(context), WAKE.folder).isDirectory
 
-    /** The wake phrase stays: it is separate, small, and has its own switch. */
-    fun remove(context: Context) {
-        cancelled = true
-        worker.execute { PARTS.forEach { File(home(context), it.folder).deleteRecursively() } }
-    }
+    class Job internal constructor(private val parts: List<Part>) {
+        private val worker = Executors.newSingleThreadExecutor()
 
-    fun fetch(context: Context, wifiOnly: Boolean, done: () -> Unit) = fetch(context, PARTS, wifiOnly, done)
+        /** What is happening now, or null when nothing is. */
+        @Volatile var progress: String? = null
+            private set
+        @Volatile var problem: String? = null
+            private set
 
-    fun fetchWake(context: Context, done: () -> Unit) = fetch(context, listOf(WAKE), wifiOnly = false, done)
+        /** Can be changed while it waits. */
+        @Volatile var wifiOnly = false
+        @Volatile private var cancelled = false
+        @Volatile private var call: Call? = null
 
-    private fun fetch(context: Context, parts: List<Part>, wifiOnly: Boolean, done: () -> Unit) {
-        if (progress != null) return
-        val app = context.applicationContext
-        problem = null
-        cancelled = false
-        progress = "Starting"
-        worker.execute {
-            try {
-                for ((index, part) in parts.withIndex()) {
-                    if (!File(home(app), part.folder).isDirectory) install(app, part, if (parts.size == 1) "it" else "${index + 1} of ${parts.size}", wifiOnly)
+        fun remove(context: Context) {
+            cancelled = true
+            call?.cancel()
+            worker.execute {
+                for (part in parts) {
+                    File(home(context), part.folder).deleteRecursively()
+                    partial(context, part).delete()
                 }
-                progress = null
-                Handler(Looper.getMainLooper()).post(done)
-            } catch (e: Exception) {
-                Log.w(TAG, "Speech download failed", e)
-                if (!cancelled) problem = e.message ?: "The download failed"
-                progress = null
             }
         }
-    }
 
-    private fun install(context: Context, part: Part, step: String, wifiOnly: Boolean) {
-        val file = download(context, part, step, wifiOnly)
-        try {
-            progress = "Checking $step"
-            if (sha256(file) != part.sha256) throw IOException("A download arrived damaged. Try again.")
-            progress = "Unpacking $step"
-            val temporary = File(home(context), "${part.folder}.new").apply { deleteRecursively(); mkdirs() }
-            if (part.path.endsWith(".tar.bz2")) unpack(file, temporary) else file.copyTo(File(temporary, "model.onnx"))
-            if (!temporary.renameTo(File(home(context), part.folder))) throw IOException("Could not save the files.")
-        } finally {
-            file.delete()
-        }
-    }
-
-    /** Android's own downloader, so it carries on if the app closes and picks up after a lost connection. */
-    private fun download(context: Context, part: Part, step: String, wifiOnly: Boolean): File {
-        val manager = context.getSystemService(DownloadManager::class.java)
-        val target = File(context.getExternalFilesDir(null) ?: throw IOException("No storage available."), part.path.substringAfterLast('/'))
-        target.delete()
-        val id = manager.enqueue(
-            DownloadManager.Request(Uri.parse("$BASE/${part.path}"))
-                .setTitle("Thumbless speech, $step")
-                .setAllowedOverMetered(!wifiOnly)
-                .setDestinationUri(Uri.fromFile(target)),
-        )
-        while (true) {
-            if (cancelled) {
-                manager.remove(id)
-                throw IOException("Cancelled")
+        fun fetch(context: Context, wifiOnly: Boolean, done: () -> Unit) {
+            this.wifiOnly = wifiOnly
+            if (progress != null) return
+            val app = context.applicationContext
+            problem = null
+            cancelled = false
+            progress = "Starting"
+            worker.execute {
+                try {
+                    dropOldDownloads(app)
+                    for ((index, part) in parts.withIndex()) {
+                        if (!File(home(app), part.folder).isDirectory) install(app, part, if (parts.size == 1) "it" else "${index + 1} of ${parts.size}")
+                    }
+                    progress = null
+                    Handler(Looper.getMainLooper()).post(done)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Speech download failed", e)
+                    if (!cancelled) problem = e.message ?: "The download failed."
+                    progress = null
+                }
             }
-            manager.query(DownloadManager.Query().setFilterById(id)).use { row ->
-                if (!row.moveToFirst()) throw IOException("The download was cancelled.")
-                fun number(column: String) = row.getLong(row.getColumnIndexOrThrow(column))
-                val total = number(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                when (number(DownloadManager.COLUMN_STATUS).toInt()) {
-                    DownloadManager.STATUS_SUCCESSFUL -> return target
-                    DownloadManager.STATUS_FAILED ->
-                        throw IOException("The download failed (code ${number(DownloadManager.COLUMN_REASON)}).")
-                    DownloadManager.STATUS_PAUSED -> progress = "Waiting for " + if (wifiOnly) "Wi-Fi" else "a connection"
-                    else -> if (total > 0) {
-                        progress = "Downloading $step, ${100 * number(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR) / total}%"
+        }
+
+        private fun install(context: Context, part: Part, step: String) {
+            val file = download(context, part, step)
+            try {
+                progress = "Checking $step"
+                if (sha256(file) != part.sha256) throw IOException("A download arrived damaged.")
+                progress = "Unpacking $step"
+                val temporary = File(home(context), "${part.folder}.new").apply { deleteRecursively(); mkdirs() }
+                if (part.path.endsWith(".tar.bz2")) unpack(file, temporary) { cancelled } else file.copyTo(File(temporary, "model.onnx"))
+                if (!temporary.renameTo(File(home(context), part.folder))) throw IOException("Could not save the files.")
+            } finally {
+                file.delete()
+            }
+        }
+
+        /**
+         * Not Android's own downloader: that counts Wi-Fi as mobile data whenever a VPN such as Tailscale says it is
+         * metered, and then waits for ever. What has arrived is kept, so a lost connection carries on where it stopped.
+         */
+        private fun download(context: Context, part: Part, step: String): File {
+            val file = partial(context, part)
+            val lock = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thumbless:download")
+            while (true) {
+                if (cancelled) throw IOException("Cancelled")
+                if (wifiOnly && !onWifi(context)) {
+                    progress = "Waiting for Wi-Fi"
+                } else {
+                    lock.acquire(60 * 60 * 1000L)
+                    try {
+                        if (receive(context, part, file, step)) return file
+                    } catch (e: IOException) {
+                        if (cancelled) throw e
+                        Log.i(TAG, "Download interrupted, trying again: $e")
+                        progress = "Waiting for a connection"
+                    } finally {
+                        if (lock.isHeld) lock.release()
+                    }
+                }
+                Thread.sleep(2000)
+            }
+        }
+
+        /** True once the whole file is here. An IOException is worth another try; anything else is not. */
+        private fun receive(context: Context, part: Part, file: File, step: String): Boolean {
+            val had = file.length()
+            val request = Request.Builder().url("$BASE/${part.path}")
+            if (had > 0) request.header("Range", "bytes=$had-")
+            val call = client.newCall(request.build()).also { call = it }
+            call.execute().use { response ->
+                if (response.code == 416) return true // Nothing left to send. The checksum decides whether it is right.
+                if (response.code == 429 || response.code >= 500) throw IOException("HTTP ${response.code}")
+                check(response.isSuccessful) { "The download failed (code ${response.code})." }
+                val resumed = response.code == 206
+                var have = if (resumed) had else 0L
+                val body = response.body ?: throw IOException("Empty answer")
+                val total = have + body.contentLength()
+                check(file.parentFile!!.usableSpace > total - have + SPARE) { "Not enough space on this phone." }
+                var checked = SystemClock.elapsedRealtime()
+                FileOutputStream(file, resumed).use { out ->
+                    val input = body.byteStream()
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) return true
+                        out.write(buffer, 0, count)
+                        have += count
+                        progress = "Downloading $step, ${100 * have / total.coerceAtLeast(1)}%"
+                        if (cancelled) throw IOException("Cancelled")
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - checked > 1000) {
+                            checked = now
+                            if (wifiOnly && !onWifi(context)) return false
+                        }
                     }
                 }
             }
-            Thread.sleep(700)
+        }
+    }
+
+    private const val SPARE = 50_000_000L
+
+    private val client by lazy { OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
+
+    private fun partial(context: Context, part: Part) = File(home(context).apply { mkdirs() }, part.path.substringAfterLast('/') + ".part")
+
+    /** Looks past a VPN at what is carrying it. */
+    private fun onWifi(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val now = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        fun NetworkCapabilities.wifi() = hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (now.wifi()) return true
+        if (!now.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || now.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return false
+        @Suppress("DEPRECATION") // The replacement only reports changes; this needs the answer now.
+        return manager.allNetworks.any { manager.getNetworkCapabilities(it)?.wifi() == true }
+    }
+
+    /** Up to 0.9 these were handed to Android, which may still be holding one that never started. */
+    private fun dropOldDownloads(context: Context) {
+        val manager = context.getSystemService(DownloadManager::class.java)
+        manager.query(DownloadManager.Query())?.use { row ->
+            while (row.moveToNext()) manager.remove(row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)))
         }
     }
 
@@ -161,11 +234,11 @@ object SpeechPack {
     }
 
     /** Flattens the archive: every file these models need sits directly in its one top folder. */
-    private fun unpack(archive: File, into: File) {
+    private fun unpack(archive: File, into: File, cancelled: () -> Boolean) {
         TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered(1 shl 16), true)).use { tar ->
             while (true) {
                 val entry = tar.nextEntry ?: break
-                if (cancelled) throw IOException("Cancelled")
+                if (cancelled()) throw IOException("Cancelled")
                 val parts = entry.name.removePrefix("./").split('/')
                 // Skips test recordings, and anything with a path that could escape the folder.
                 if (entry.isDirectory || parts.size != 2 || parts.last() in setOf("", "..")) continue

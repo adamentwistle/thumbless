@@ -80,12 +80,11 @@ class SettingsActivity : Activity() {
             if (store.speechProblem.isNotEmpty() && !(ownSpeech && store.ownDictation)) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
         }
         group("Hands-free") {
-            val downloading = SpeechPack.progress != null
             row(
                 "“Hey Thumbless”",
                 when {
                     !store.wakeOn -> "Start by voice, without touching the phone"
-                    !SpeechPack.wakeReady(this@SettingsActivity) -> if (downloading) SpeechPack.progress!! else "Not downloaded yet. Tap to try again"
+                    !SpeechPack.wakeReady(this@SettingsActivity) -> SpeechPack.wake.progress ?: ((SpeechPack.wake.problem ?: "Not downloaded yet.") + " Tap to try again")
                     checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED -> "Needs the microphone. Tap to allow it"
                     else -> "On. " + store.wakeWhen.title
                 },
@@ -286,18 +285,19 @@ class SettingsActivity : Activity() {
     // ---- Speech models ----
 
     private fun speechPackState() = when {
-        SpeechPack.progress != null -> SpeechPack.progress!!
+        SpeechPack.speech.progress != null -> SpeechPack.speech.progress!!
         SpeechPack.ready(this) -> if (store.ownDictation) "On. Works without internet" else "Downloaded, voices only"
-        SpeechPack.problem != null -> "${SpeechPack.problem} Tap to try again"
+        SpeechPack.speech.problem != null -> "${SpeechPack.speech.problem} Tap to try again"
         else -> "Hears you better and sounds more natural. ${SpeechPack.SIZE} download"
     }
 
     private fun setUpSpeechPack() {
         val title = "Better speech"
         when {
-            SpeechPack.progress != null -> Sheet(this, title, "${SpeechPack.progress}. You can leave this screen while it works.")
+            SpeechPack.speech.progress != null -> Sheet(this, title, "${SpeechPack.speech.progress}. You can leave this screen while it works.")
                 .button("Carry on", Look.Kind.SOLID)
-                .button("Cancel download", Look.Kind.DANGER) { SpeechPack.remove(this) }
+                .apply { if (SpeechPack.speech.wifiOnly) button("Use mobile data too") { SpeechPack.speech.wifiOnly = false } }
+                .button("Cancel download", Look.Kind.DANGER) { SpeechPack.speech.remove(this) }
             SpeechPack.ready(this) -> Sheet(
                 this, title,
                 "Your voice is turned into text on this phone and never sent anywhere. The text of your command still goes to the AI model you picked.",
@@ -307,7 +307,7 @@ class SettingsActivity : Activity() {
                     refresh()
                 }
                 .button("Remove the download", Look.Kind.DANGER) {
-                    SpeechPack.remove(this)
+                    SpeechPack.speech.remove(this)
                     if (store.voice.startsWith(Speaker.OWN)) store.voice = ""
                     column.postDelayed(::refresh, 800)
                 }
@@ -321,7 +321,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun fetchSpeech(wifiOnly: Boolean) {
-        SpeechPack.fetch(this, wifiOnly) { store.speechProblem = ""; refresh() }
+        SpeechPack.speech.fetch(this, wifiOnly) { store.speechProblem = ""; refresh() }
         watchDownload()
     }
 
@@ -329,7 +329,7 @@ class SettingsActivity : Activity() {
 
     /** Keeps the percentage on screen moving. */
     private fun watchDownload() {
-        if (watching || SpeechPack.progress == null) return
+        if (watching || (SpeechPack.speech.progress == null && SpeechPack.wake.progress == null)) return
         watching = true
         column.postDelayed({
             watching = false
@@ -364,7 +364,7 @@ class SettingsActivity : Activity() {
             store.wakeOn = true
             if (!allowed) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 3)
             if (!SpeechPack.wakeReady(this)) {
-                SpeechPack.fetchWake(this) { wakeChanged() }
+                SpeechPack.wake.fetch(this, wifiOnly = false) { wakeChanged() }
                 watchDownload()
             }
             wakeChanged()
