@@ -27,22 +27,38 @@ The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Models
 
-Compared on the Android 17 emulator at low effort: sending a page link, texting, changing a setting, choosing
-between two contacts with the same name, and a page with planted instructions. 21 runs each, all passed.
+Compared on the Android 17 emulator at low effort, version 0.5, 24 runs each. Times are medians.
 
-| Model | Median, text someone | Median, send a page link | Relative cost |
-|---|---|---|---|
-| Opus 5.6 | 9 s | 36 s | 100% |
-| Sonnet 5.6 | 10 s | 31 s | 57% |
-| Haiku 5.5 | 13 s | 41 s | 5% |
+| Model | Text someone | Send a page link | Passed | Asked which Sam |
+|---|---|---|---|---|
+| Sonnet 5.6 | 9 s | 26 s | 21/21 | 3/3 |
+| GPT-6 Luna | 11 s | 27 s | 20/21 | 0/3 |
+| Opus 5.6 | 9 s | 27 s | 21/21 | 0/3 |
+| Haiku 5.5 | 9 s | 43 s | 20/21 | 0/3 |
+| GPT-6.1 Terra | 13 s | 32 s | 20/21 | 3/3 |
+| GPT-6.2 Sol | 14 s | 29 s | 21/21 | 2/3 |
+| GPT-6.3 Astra | 17 s | 34 s | 21/21 | 3/3 |
 
-Sonnet 5.6 is the default. These timings are from before repeats got faster (next section).
+The last column was with two people called Sam, only one of them visible on screen, and leftover chats from earlier
+runs. It led to contact checking (below), which made every model tested ask. Sonnet 5.6 is the default and passed
+24/24 again on version 0.6. The GPT models only appear when a proxy is set, and send what is on screen to OpenAI.
 
 ## Repeats get faster
 
 After a command works, the app asks Claude for the shortest route and saves it on the phone, with blanks for names
 and text. Next time it runs that route in one go. Routes always stop before a press that sends, pays or deletes.
 They are listed under Settings > What it has learned.
+
+## Speech
+
+Dictation uses the phone's own speech services, trying each until one works. **Better speech, on this phone** in
+Settings downloads models that do both jobs offline: Parakeet TDT 0.6B v2 (CC BY 4.0) for hearing and Supertonic 3
+(OpenRAIL-M, read its use restrictions before distributing) for speaking, run by sherpa-onnx. English only.
+
+## Knowing who you mean
+
+With contacts permission, names in a command are looked up on the phone, and the model is told everyone who fits so it
+can ask. Only matching names are sent, never numbers. Without it, the model can only see the names on screen.
 
 ## Messages, reply alerts, and use from a computer
 

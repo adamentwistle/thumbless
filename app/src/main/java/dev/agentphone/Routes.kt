@@ -39,6 +39,8 @@ data class Route(val name: String, val purpose: String, val say: String, val ste
 }
 
 object Targets {
+    fun clean(text: String) = text.substringBefore(" | ").trim().removePrefix("hint: ").trim('"', ' ').lowercase()
+
     class Candidate(val label: String, val id: String, val editable: Boolean, val clickable: Boolean = false)
 
     /**
@@ -48,7 +50,6 @@ object Targets {
     fun pick(all: List<Candidate>, target: String, id: String, field: Boolean): Int? {
         var pool = all.indices.filter { !field || all[it].editable }
         if (id.isNotEmpty()) pool.filter { all[it].id == id }.let { if (it.isNotEmpty()) pool = it }
-        fun clean(text: String) = text.substringBefore(" | ").trim().removePrefix("hint: ").trim('"', ' ').lowercase()
         val wanted = clean(target)
         if (wanted.isNotEmpty()) {
             val tests = listOf<(Int) -> Boolean>(
@@ -67,9 +68,13 @@ object Targets {
         return if (wanted.isEmpty() && id.isEmpty() && !field) null else pool.singleOrNull()
     }
 
-    /** Breaks ties only when one is plainly meant: a search result over the box the name was typed in. */
+    /**
+     * Breaks ties only when one thing is plainly meant: a search result over the box the name was typed
+     * in. Things with different names are never a tie to break: "Sam Lee" and "Sam Jones" are two people.
+     */
     private fun only(found: List<Int>, all: List<Candidate>, field: Boolean): Int? {
         if (found.size == 1 || field) return found.singleOrNull()
+        if (found.map { clean(all[it].label) }.distinct().size > 1) return null
         val results = found.filter { !all[it].editable }
         return results.singleOrNull() ?: results.filter { all[it].clickable }.singleOrNull()
     }

@@ -76,6 +76,10 @@ class SettingsActivity : Activity() {
         group("How it behaves") {
             row("Model", store.models().firstOrNull { it.first == store.model }?.second ?: store.model) { chooseModel() }
             toggle("Ask before sending, paying or deleting", store.askFirst) { store.askFirst = it }
+            row(
+                "Know who I mean", if (People.allowed(this@SettingsActivity)) "On. Checks your contacts for people with the same name" else "Let it check your contacts, so it asks which Sam",
+                needed = !People.allowed(this@SettingsActivity),
+            ) { askForContacts() }
             toggle("Read answers aloud", store.speak) { store.speak = it }
             row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed)) { chooseVoice() }
             row("Better speech, on this phone", speechPackState()) { setUpSpeechPack() }
@@ -299,6 +303,19 @@ class SettingsActivity : Activity() {
             }
             .setNeutralButton("Remove") { _, _ -> store.apiKey = null; refresh() }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askForContacts() {
+        if (People.allowed(this)) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Know who I mean")
+            .setMessage("When you name someone, Thumbless looks them up in your contacts and asks if more than one person fits. Only the matching names are sent to the AI model, never numbers or the rest of your contacts.")
+            .setPositiveButton("Allow") { _, _ -> requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 2) }
+            .setNegativeButton("Not now", null)
             .show()
     }
 
