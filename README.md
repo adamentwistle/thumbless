@@ -19,8 +19,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/adamentwistle/thumbless/blob/main/assets/readme/thumbless.mp4"><img src="assets/readme/video-cover.jpg" width="100%" alt="Watch the 38-second video"></a>
+  <img src="assets/readme/thumbless.webp" width="100%" alt="The Thumbless video. Picking up your phone is the easiest way to lose your focus. So don't. Say it, it does the tapping, you get the last word.">
 </p>
+<p align="center"><sub><a href="https://github.com/adamentwistle/thumbless/raw/main/assets/readme/thumbless.mp4">Get the video with sound</a></sub></p>
 
 ## Picking up your phone is the easiest way to lose your focus
 
