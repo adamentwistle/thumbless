@@ -270,14 +270,15 @@ class PhoneService : AccessibilityService() {
 
     /** Waits for a named thing to appear, for when a route runs ahead of the screen. */
     fun waitFor(target: String, id: String, field: Boolean, lookFurther: Boolean = false, maxMs: Long = 8000): Element {
-        var end = SystemClock.uptimeMillis() + maxMs
-        var scrollAt = SystemClock.uptimeMillis() + 2500
+        val began = SystemClock.uptimeMillis()
+        var end = began + maxMs
+        val scrollAt = began + 1800
         var scrolls = 0
         while (true) {
             describeScreen()
             val now = elements.values.toList()
             val candidates = now.map {
-                Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable)
+                Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable, it.node.isClickable)
             }
             Targets.pick(candidates, target, id, field)?.let { return now[it] }
             if (lookFurther && scrolls < 8 && SystemClock.uptimeMillis() > scrollAt) {
@@ -291,7 +292,9 @@ class PhoneService : AccessibilityService() {
                     scrolls = 8 // Reached the bottom.
                 }
             }
-            if (SystemClock.uptimeMillis() > end) {
+            // Waiting only helps while something is still changing.
+            val still = SystemClock.uptimeMillis().let { it - began > 3000 && it - lastEventAt > 2000 }
+            if (still || SystemClock.uptimeMillis() > end) {
                 throw ToolError("Could not find one clear match for \"${target.ifEmpty { id }}\".")
             }
             Thread.sleep(150)

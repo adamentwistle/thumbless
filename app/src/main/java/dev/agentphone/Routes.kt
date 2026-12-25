@@ -39,7 +39,7 @@ data class Route(val name: String, val purpose: String, val say: String, val ste
 }
 
 object Targets {
-    class Candidate(val label: String, val id: String, val editable: Boolean)
+    class Candidate(val label: String, val id: String, val editable: Boolean, val clickable: Boolean = false)
 
     /**
      * Which candidate a step means, or null if none or more than one fits. Only the first part of a
@@ -48,17 +48,29 @@ object Targets {
     fun pick(all: List<Candidate>, target: String, id: String, field: Boolean): Int? {
         var pool = all.indices.filter { !field || all[it].editable }
         if (id.isNotEmpty()) pool.filter { all[it].id == id }.let { if (it.isNotEmpty()) pool = it }
-        fun name(index: Int) = all[index].label.substringBefore(" | ").removePrefix("hint: ").trim().lowercase()
-        val wanted = target.trim().lowercase()
+        fun clean(text: String) = text.substringBefore(" | ").trim().removePrefix("hint: ").trim('"', ' ').lowercase()
+        val wanted = clean(target)
         if (wanted.isNotEmpty()) {
-            val tests = listOf<(String) -> Boolean>({ it == wanted }, { it.startsWith(wanted) }, { it.contains(wanted) })
+            val tests = listOf<(Int) -> Boolean>(
+                { clean(all[it].label) == wanted },
+                { clean(all[it].label).startsWith(wanted) },
+                { clean(all[it].label).contains(wanted) },
+                { all[it].id.lowercase() == wanted }, // The id was given where the name belongs.
+            )
             for (test in tests) {
-                val found = pool.filter { test(name(it)) }
-                if (found.isNotEmpty()) return found.singleOrNull()
+                val found = pool.filter(test)
+                if (found.isNotEmpty()) return only(found, all, field)
             }
             // A text field's label is whatever is typed in it, so a lone field is safe to assume.
             if (!field) return null
         }
         return if (wanted.isEmpty() && id.isEmpty() && !field) null else pool.singleOrNull()
+    }
+
+    /** Breaks ties only when one is plainly meant: a search result over the box the name was typed in. */
+    private fun only(found: List<Int>, all: List<Candidate>, field: Boolean): Int? {
+        if (found.size == 1 || field) return found.singleOrNull()
+        val results = found.filter { !all[it].editable }
+        return results.singleOrNull() ?: results.filter { all[it].clickable }.singleOrNull()
     }
 }

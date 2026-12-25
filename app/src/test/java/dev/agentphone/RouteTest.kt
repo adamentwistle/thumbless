@@ -28,6 +28,17 @@ class RouteTest {
         assertNull(Targets.pick(screen + c("hint: Search", "find", true), "Message", "", true))
     }
 
+    @Test fun forgivesHowModelsNameThings() {
+        val search = listOf(c("Nadia", "ContactSearchField", true), Targets.Candidate("Nadia | 555 0123", "row", false, true), c("Start chat"))
+        assertEquals(1, Targets.pick(search, "Nadia", "", false))
+        assertEquals(0, Targets.pick(search, "ContactSearchField", "", true))
+        assertEquals(2, Targets.pick(search, "\"Start chat\"", "", false))
+        assertEquals(0, Targets.pick(listOf(c("hint: Text message", "m", true), c("hint: Subject", "s", true)), "hint: Text message", "", true))
+        // Two real people called Sam are still a question for the user.
+        val sams = listOf(Targets.Candidate("Sam Lee", "", false, true), Targets.Candidate("Sam Jones", "", false, true))
+        assertNull(Targets.pick(sams, "Sam", "", false))
+    }
+
     @Test fun routesSurviveSaving() {
         val route = Route("send", "Send a message", "Text {person}: {text}", listOf(Step("open_app", value = "WhatsApp"), Step("tap", "{person}"), Step("type", "Message", "entry", "{text}")))
         assertEquals(route, Route.from(org.json.JSONObject(route.toJson().toString())))

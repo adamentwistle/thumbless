@@ -243,7 +243,8 @@ class LocalDictation(private val context: Context, private val events: Dictation
 
     @SuppressLint("MissingPermission")
     private fun listen() {
-        val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE)
+        // Six seconds, so nothing is lost if the phone is too busy to keep up for a moment.
+        val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2 * 6)
         val microphone = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         val vad = Vad(null, VadModelConfig(SileroVadModelConfig(File(Models.home, "notice/model.onnx").path, threshold = 0.45f, minSilenceDuration = 0.25f), sampleRate = RATE))
         try {

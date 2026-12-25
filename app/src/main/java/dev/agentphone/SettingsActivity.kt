@@ -35,7 +35,6 @@ class SettingsActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
-            clipToPadding = false
             isVerticalScrollBarEnabled = false
             addView(column)
             setOnApplyWindowInsetsListener { view, insets ->
@@ -72,7 +71,7 @@ class SettingsActivity : Activity() {
         val apps = store.messageApps.size
         group("Needed to work") {
             row("Phone control", if (control) "On" else "Turn on so it can tap and type for you", needed = !control) { showServiceHelp() }
-            row("Claude", if (connected) store.server ?: "Connected to Anthropic" else "Add a connection", needed = !connected) { askForKey() }
+            row("AI connection", if (connected) store.server ?: "Anthropic" else "Add a connection", needed = !connected) { askForKey() }
         }
         group("How it behaves") {
             row("Model", store.models().firstOrNull { it.first == store.model }?.second ?: store.model) { chooseModel() }
