@@ -1,96 +1,240 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/readme/banner.svg" width="100%" alt="Thumbless. Your phone, hands free. Say it once. It taps, types and scrolls, and asks before it sends.">
+</p>
 
-# Thumbless
+<p align="center">
+  <a href="https://github.com/adamentwistle/agent-phone-use/releases/latest"><b>Download the APK</b></a>
+  &nbsp;·&nbsp; <a href="#get-started">Get started</a>
+  &nbsp;·&nbsp; <a href="#use-it-from-your-computer">Use it from your computer</a>
+  &nbsp;·&nbsp; <a href="#privacy-and-safety">Privacy and safety</a>
+  &nbsp;·&nbsp; <a href="#disclaimer">Disclaimer</a>
+</p>
 
-An Android app that carries out spoken or typed commands in any app on the phone, for example
-"open this website, copy the link, send it to Sam on WhatsApp and ask what they think".
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-13%2B-1250D6?style=flat-square" alt="Android 13 or later">
+  <img src="https://img.shields.io/badge/Kotlin-040714?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin">
+  <img src="https://img.shields.io/badge/MCP-server_built_in-040714?style=flat-square" alt="MCP server built in">
+  <img src="https://img.shields.io/badge/status-experimental-FF9EC4?style=flat-square" alt="Experimental">
+</p>
 
-It reads the screen and taps through Android's accessibility service, and Claude picks each step.
-It is for personal use: Google Play does not allow AI agents to use that permission.
+## Picking up your phone is the easiest way to lose your focus
 
-## Build
+You only meant to answer one message. But the message is behind a lock screen full of other messages, inside an app built
+to keep you there, and ten minutes later you're somewhere else entirely. Ignoring the phone doesn't work either, because
+people are waiting to hear back.
 
-Needs Java 21 and the Android SDK (platform 37), with `sdk.dir` set in `local.properties`.
+The reply was never the problem. **The picking up was.**
 
-    JAVA_HOME=/path/to/jdk-21 ./gradlew :app:assembleDebug
+Thumbless does that part for you. Say what you want done, and it opens the app, finds the right place, types the words and
+asks before it sends them. You stay on what you were doing.
 
-The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
+<p align="center">
+  <img src="assets/readme/demo.gif" width="100%" alt="A spoken command: open X, go to OpenAI's profile, find the most recent post and comment love this. Thumbless opens the profile, skips the pinned post, types the comment, asks for approval, then posts it.">
+</p>
+<p align="center"><sub>A real command on a real phone, sped up. It took 27 seconds, not counting the wait for a yes.</sub></p>
 
-## Set up on the phone
+## What you can say
 
-1. Install the APK and open it. The setup screen has four steps, one for each finger of the hand.
-2. **Phone control**: switch on Thumbless. If Android says the setting is restricted, go to Settings > Apps > Thumbless,
-   open the menu, and choose **Allow restricted settings**.
-3. **AI connection**: give a Claude-compatible proxy's Tailscale address and key, or leave the server empty and use an
-   Anthropic API key. It checks the key before saving. Plain `http://` only works for `*.ts.net` names.
-4. **Microphone** and **Contacts** are optional.
-5. Also optional: add the Thumbless tile to Quick Settings, to talk to it from any app.
+| | |
+|---|---|
+| **Answer people** | "Text Sam on WhatsApp that I'm running ten minutes late" |
+| **Pass things on** | "Open the BBC homepage, copy the link and send it to Priya" |
+| **Look things up** | "Find the latest post on OpenAI's X profile and tell me what it says" |
+| **Change settings** | "Turn on the dark theme" |
+| **Follow up** | "Now ask if they're free on Friday" |
 
-## Design
+It works on the screen the way you do, by reading it and tapping it. So it isn't limited to apps with a special
+integration, and it can find its way around ones it has never seen.
 
-The four-fingered hand (`Mark.kt`) is the app's one moving part: its fingers rise with your voice, drum while it works,
-and light up during setup. It only takes on colour while the agent is working. `Look.kt` has the type, controls and
-motion, `Light.kt` the backgrounds (the home sky follows the time of day), `Sheet.kt` the panels, and `Overlay.kt` what
-appears over other apps, including a ripple wherever it taps. Everything holds still if animations are off in Android.
+## Made to be trusted with your phone
 
-## Models
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/readme/sam.gif" width="250" alt="Asked to text Sam, it replies: which Sam do you mean, Sam Jones or Sam Lee?"></td>
+    <td width="33%" align="center"><img src="assets/readme/dark.gif" width="250" alt="Turning on dark theme, with a ripple where it taps and a bar naming each step"></td>
+    <td width="33%" align="center"><img src="assets/readme/know.gif" width="250" alt="The What it knows page, showing the steps it has learned for a command"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>It asks when it isn't sure</b><br>Know two people called Sam? It checks your contacts and asks which one.</td>
+    <td valign="top"><b>You can see every tap</b><br>A bar names each step, a ripple shows where it touched, and Stop is always there.</td>
+    <td valign="top"><b>It remembers the way</b><br>Once a command works, it saves the shortest route. You can read, reuse or forget each one.</td>
+  </tr>
+</table>
 
-Compared on the Android 17 emulator at low effort, version 0.5, 24 runs each. Times are medians.
+- **Talk or type.** Use the app, or add its Quick Settings tile to talk to it from anywhere.
+- **Speech that can stay on your phone.** An optional download listens and talks without the internet, in English.
+- **Told when they reply.** After it sends a message, it lets you know when that person answers.
+- **At home on a foldable.** The layout opens up when your phone does.
+
+<p align="center">
+  <img src="assets/readme/screens.png" width="100%" alt="Four screens: home, what it knows, choosing a model, and setup">
+</p>
+<p align="center">
+  <img src="assets/readme/unfolded.png" width="55%" alt="The home screen on an unfolded phone, with the greeting beside the cards">
+</p>
+
+## Get started
+
+You need a phone with **Android 13 or later**, and either an [Anthropic API key](https://platform.claude.com) or your own
+Claude-compatible server. You pay your provider for what you use.
+
+1. Download the APK from the [latest release](https://github.com/adamentwistle/agent-phone-use/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser.
+2. Open Thumbless. Setup has four steps, one for each finger:
+
+   | Step | Why |
+   |---|---|
+   | **Phone control** | Lets it read the screen, tap and type |
+   | **AI connection** | The model that works out each step. Your key is checked, then stored encrypted |
+   | **Microphone** (optional) | Talk instead of typing |
+   | **Contacts** (optional) | Lets it ask which Sam you mean |
+
+3. Try something harmless first, like "turn on the dark theme".
+
+> [!TIP]
+> If Android says phone control is a **restricted setting**, open Settings > Apps > Thumbless, tap the menu at the top right,
+> choose **Allow restricted settings**, and try again.
+
+## Use it from your computer
+
+Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
+messages, reply, and run commands on the phone while you stay at your keyboard. It only answers over
+[Tailscale](https://tailscale.com), and each computer has to be let in on the phone first.
+
+Turn on **Settings > Use from my computer**, then:
+
+```sh
+KEY=$(openssl rand -hex 32)
+claude mcp add --scope user --transport http phone http://PHONE.TAILNET.ts.net:8766/mcp \
+  --header "Authorization: Bearer $KEY"
+
+# The phone shows a six-character code the first time. It should match this one.
+printf %s "$KEY" | sha256sum | cut -c1-6
+```
+
+Then just ask: *"Tell me when Sam replies"*, or *"Reply to Priya that I'll call after lunch"*.
+
+> [!IMPORTANT]
+> Direct replies from your computer (`reply_to_message`) are sent **without** asking on the phone. Commands
+> (`run_command`) follow the same approval setting as everything else, and need the phone to be unlocked.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["You say it"] --> B["Read the screen as text"]
+    B --> C["Model picks the next step"]
+    C --> D{"Would it send,<br>pay or delete?"}
+    D -- No --> E["Tap, type or scroll"]
+    D -- Yes --> F["Ask you"]
+    F -- "OK" --> E
+    F -- "Don't" --> H["Stop"]
+    E --> B
+    C -- "Finished" --> G["Tell you, and save the route"]
+```
+
+It uses Android's accessibility service to read what is on screen and press things. The model sees that as text, and only
+asks for a picture when the text isn't enough. When a command works, the route is saved on the phone with blanks for names
+and messages, so next time it can run several steps in one go.
+
+<details>
+<summary><b>Which model should I use?</b></summary>
+<br>
+
+Sonnet 5.6 is the default. These are the median times from the Android 17 emulator, 24 runs each, on version 0.5.
 
 | Model | Text someone | Send a page link | Passed | Asked which Sam |
 |---|---|---|---|---|
-| Sonnet 5.6 | 9 s | 26 s | 21/21 | 3/3 |
-| GPT-6 Luna | 11 s | 27 s | 20/21 | 0/3 |
+| **Sonnet 5.6** | 9 s | 26 s | 21/21 | 3/3 |
 | Opus 5.6 | 9 s | 27 s | 21/21 | 0/3 |
 | Haiku 5.5 | 9 s | 43 s | 20/21 | 0/3 |
+| GPT-6 Luna | 11 s | 27 s | 20/21 | 0/3 |
 | GPT-6.1 Terra | 13 s | 32 s | 20/21 | 3/3 |
 | GPT-6.2 Sol | 14 s | 29 s | 21/21 | 2/3 |
 | GPT-6.3 Astra | 17 s | 34 s | 21/21 | 3/3 |
 
-The last column was with two people called Sam, only one of them visible on screen, and leftover chats from earlier
-runs. It led to contact checking (below), which made every model tested ask. Sonnet 5.6 is the default and passed
-24/24 again on version 0.6. The GPT models only appear when a proxy is set, and send what is on screen to OpenAI.
+The last column was affected by chats left over from earlier runs, and it is why Thumbless now checks your contacts.
+With that in place, the three models tested again (Sonnet, Opus and Luna) asked every time. The GPT models only appear when
+you use your own server.
 
-## Repeats get faster
+</details>
 
-After a command works, the app asks Claude for the shortest route and saves it on the phone, with blanks for names
-and text. Next time it runs that route in one go. Routes always stop before a press that sends, pays or deletes.
-They are listed, step by step, under Settings > What it knows.
+## Privacy and safety
 
-## Speech
+| | |
+|---|---|
+| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose. Nothing is sent to it at other times. |
+| **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
+| **Contacts** | Looked up on the phone. Only names that match your command are sent, never numbers. |
+| **Messages** | Only from apps you pick, and kept in memory only. |
+| **Passwords** | It refuses to type into password fields. |
+| **Your key** | Encrypted with Android's keystore. |
 
-Dictation uses the phone's own speech services, trying each until one works. **Better speech, on this phone** in
-Settings downloads models that do both jobs offline: Parakeet TDT 0.6B v2 (CC BY 4.0) for hearing and Supertonic 3
-(OpenRAIL-M, read its use restrictions before distributing) for speaking, run by sherpa-onnx. English only.
+**Ask before it sends, pays or deletes** is on by default. Leave it on. It recognises risky buttons by their English names,
+and otherwise relies on the model to flag them, so **it can miss one**. Text on screen can also try to mislead the model. It
+is told to ignore instructions it finds there, but no AI does that perfectly.
 
-## Knowing who you mean
+## Disclaimer
 
-With contacts permission, names in a command are looked up on the phone, and the model is told everyone who fits so it
-can ask. Only matching names are sent, never numbers. Without it, the model can only see the names on screen.
+> [!WARNING]
+> **Thumbless controls your real phone and your real accounts, and it can get things wrong.** It might message the wrong
+> person, press the wrong button, or post, buy, change or delete something you didn't intend.
+>
+> It is experimental software, provided "as is", without warranty of any kind. **You use it at your own risk, and you are
+> responsible for everything it does on your device and in your accounts.** The authors and contributors are not
+> responsible or liable for any action taken by the app or the AI models it uses, or for any resulting loss, damage, cost,
+> message, purchase, data loss or account restriction.
+>
+> Keep approvals on, watch it work, and don't use it for banking, medical, legal, emergency or other high-stakes tasks.
+> Some apps don't allow automation, so check their terms first.
 
-## Messages, reply alerts, and use from a computer
+Thumbless is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, WhatsApp, X or any
+other company named here. Their names and logos belong to them.
 
-- **Messages and reply alerts** needs notification access. Pick which apps it may read; the rest are ignored.
-  Messages are kept in memory only. After the agent sends a message it tells you when that person answers.
-- **Use from my computer** starts an MCP server on port 8766 that only answers over Tailscale. Add it to Claude Code:
+## Build it yourself
 
-      claude mcp add --scope user --transport http phone http://PHONE.TAILNET.ts.net:8766/mcp \
-        --header "Authorization: Bearer A_LONG_RANDOM_KEY"
+You need Java 21 and the Android SDK (platform 37), with `sdk.dir` set in `local.properties`.
 
-  The first time it connects, the phone shows a code and asks you to allow it. The code is the first six
-  characters of the key's SHA-256: `printf %s A_LONG_RANDOM_KEY | sha256sum`.
-- If Android force-stops the app, it also switches off phone control and notification access. Turn them on again.
+```sh
+JAVA_HOME=/path/to/jdk-21 ./gradlew :app:assembleDebug
+```
 
-## Safety
+The app is written to `app/build/outputs/apk/debug/app-debug.apk`. A build of your own is signed with your key, so uninstall
+the released version first.
 
-- Replies sent from the computer (`reply_to_message`) go out without asking on the phone. Commands run from
-  the computer (`run_command`) still ask.
+<details>
+<summary><b>Finding your way around the code</b></summary>
+<br>
 
-- Presses that look like sending, paying, deleting or calling need a yes first. `Safety.kt` checks button
-  names in code, in English; for other buttons it relies on Claude marking the press as final.
-- It never types into password fields, and can't operate its own app.
-- What is on screen during a command is sent to Claude. Nothing is sent at other times.
+| File | What it does |
+|---|---|
+| `Agent.kt` | The loop: ask the model, do the step, show it the new screen |
+| `PhoneService.kt` | Reads the screen, taps, types and scrolls |
+| `Safety.kt` | Decides which presses need your OK |
+| `Routes.kt` | Saved routes, and matching names on screen |
+| `People.kt` | Works out who you could mean |
+| `Speech.kt`, `LocalSpeech.kt` | Listening and talking, through Android or on the phone |
+| `DeskServer.kt`, `Mcp.kt` | The MCP server |
+| `Mark.kt`, `Light.kt`, `Look.kt`, `Sheet.kt`, `Overlay.kt` | The living hand, the light, and everything you see |
 
-## Debugging
+`adb shell setprop log.tag.AgentPhone DEBUG` logs every screen it reads, including private text.
 
-`adb shell setprop log.tag.AgentPhone DEBUG` logs every screen the agent reads, including private text.
+</details>
+
+<details>
+<summary><b>Something not working?</b></summary>
+<br>
+
+- **It stopped responding:** if Android force-stops the app, it also switches off phone control and notification access. Turn them on again.
+- **Dictation fails:** Settings shows which speech service failed and why. The on-phone speech download avoids them all.
+- **Can't reach your server:** plain `http://` only works for Tailscale names ending in `.ts.net`.
+- **Why isn't it on Google Play?** Play doesn't allow apps to use the accessibility permission for AI-planned actions.
+
+</details>
+
+## Thanks
+
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs the on-phone speech, with Parakeet TDT 0.6B v2 (CC BY 4.0) for
+hearing and Supertonic 3 (OpenRAIL-M, which has use restrictions) for speaking. The typeface is
+[Hanken Grotesk](app/licenses/HankenGrotesk-OFL.txt) (SIL Open Font License).
+
+<p align="center"><br><img src="assets/icon.svg" width="56" alt=""><br><sub>Four fingers. No thumbs needed.</sub></p>

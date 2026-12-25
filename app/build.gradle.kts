@@ -10,10 +10,17 @@ android {
         applicationId = "dev.agentphone"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.7.1"
         // Real phones, plus the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    buildTypes {
+        release {
+            // Same signature as earlier builds, so it installs over them. Losing this key means reinstalling.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

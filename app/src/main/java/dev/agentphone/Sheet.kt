@@ -77,9 +77,10 @@ class Sheet(private val activity: Activity, title: String, message: CharSequence
             shade.setOnClickListener { dismiss() }
             addView(shade, MATCH_PARENT, MATCH_PARENT)
             addView(panel, FrameLayout.LayoutParams(wide, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-            setOnApplyWindowInsetsListener { view, insets ->
+            setOnApplyWindowInsetsListener { _, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                view.setPadding(0, insets.getInsets(WindowInsets.Type.statusBars()).top + dp(12), 0, 0)
+                // On the panel, not the whole window, so the shade still covers the status bar.
+                panel.layoutParams = (panel.layoutParams as FrameLayout.LayoutParams).apply { topMargin = insets.getInsets(WindowInsets.Type.statusBars()).top + dp(12) }
                 panel.setPadding(0, 0, 0, bars.bottom + dp(18))
                 WindowInsets.CONSUMED
             }
