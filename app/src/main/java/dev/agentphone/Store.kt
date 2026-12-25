@@ -16,13 +16,40 @@ import javax.crypto.spec.GCMParameterSpec
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
 
+    init {
+        // Before 0.8 there was one key, for Anthropic or for the user's own server.
+        if (!prefs.contains("provider")) {
+            val was = if (prefs.contains("server")) Provider.OWN else Provider.ANTHROPIC
+            prefs.edit().apply {
+                putString("provider", was.name)
+                prefs.getString("api_key", null)?.let { putString(keyName(was), it) }
+                prefs.getString("model", null)?.let { putString("model_${was.name}", it) }
+                remove("api_key")
+                remove("model")
+            }.apply()
+        }
+    }
+
+    var provider: Provider
+        get() = Provider.entries.firstOrNull { it.name == prefs.getString("provider", null) } ?: Provider.ANTHROPIC
+        set(value) = prefs.edit().putString("provider", value.name).apply()
+
+    /** The chosen model, remembered separately for each provider. */
     var model: String
-        get() = prefs.getString("model", null)?.takeIf { saved -> models().any { it.id == saved } } ?: MODELS.first().id
-        set(value) = prefs.edit().putString("model", value).apply()
+        get() = prefs.getString("model_${provider.name}", null)?.takeIf { saved -> openEnded || models().any { it.id == saved } } ?: models().first().id
+        set(value) = prefs.edit().putString("model_${provider.name}", value).apply()
 
-    fun models() = if (server == null) MODELS else MODELS + PROXY_MODELS
+    /** Whether models outside our own list can be picked, from the provider's list. */
+    val openEnded get() = provider == Provider.OPENAI || provider == Provider.OPENROUTER
 
-    /** Address of a Claude-compatible proxy, or null to call Anthropic directly. */
+    fun models(): List<Model> = when (provider) {
+        Provider.ANTHROPIC -> CLAUDE
+        Provider.OPENAI -> GPT
+        Provider.OPENROUTER -> ROUTED
+        Provider.OWN -> CLAUDE + GPT.map { Model(it.id, it.name, it.about, openAi = true) }
+    }
+
+    /** Address of the user's own Claude-compatible server. */
     var server: String?
         get() = prefs.getString("server", null)
         set(value) = prefs.edit().putString("server", value).apply()
@@ -74,28 +101,35 @@ class Store(context: Context) {
         get() = prefs.getString("speech_problem", "")!!
         set(value) = prefs.edit().putString("speech_problem", value).apply()
 
+    /** The key for the provider in use. */
     var apiKey: String?
-        get() = try {
-            prefs.getString("api_key", null)?.let { stored ->
-                val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
-                val cipher = Cipher.getInstance(CIPHER)
-                cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
-                String(cipher.doFinal(data))
-            }
-        } catch (e: java.security.GeneralSecurityException) {
-            null // The keystore key is gone, so the user has to enter the API key again.
-        }
-        set(value) {
-            if (value == null) {
-                prefs.edit().remove("api_key").apply()
-                return
-            }
+        get() = key(provider)
+        set(value) = setKey(provider, value)
+
+    private fun keyName(provider: Provider) = "api_key_${provider.name}"
+
+    fun key(provider: Provider): String? = try {
+        prefs.getString(keyName(provider), null)?.let { stored ->
+            val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
             val cipher = Cipher.getInstance(CIPHER)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val data = cipher.doFinal(value.toByteArray())
-            val encoded = listOf(cipher.iv, data).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }
-            prefs.edit().putString("api_key", encoded).apply()
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data))
         }
+    } catch (e: java.security.GeneralSecurityException) {
+        null // The keystore key is gone, so the user has to enter the API key again.
+    }
+
+    fun setKey(provider: Provider, value: String?) {
+        if (value == null) {
+            prefs.edit().remove(keyName(provider)).apply()
+            return
+        }
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val data = cipher.doFinal(value.toByteArray())
+        val encoded = listOf(cipher.iv, data).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }
+        prefs.edit().putString(keyName(provider), encoded).apply()
+    }
 
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -146,24 +180,31 @@ class Store(context: Context) {
         get() = prefs.getBoolean("welcomed", false)
         set(value) = prefs.edit().putBoolean("welcomed", value).apply()
 
-    fun modelName() = models().firstOrNull { it.id == model }?.name ?: model
+    fun modelName() = models().firstOrNull { it.id == model }?.name ?: model.substringAfter('/')
 
     class Model(val id: String, val name: String, val about: String, val openAi: Boolean = false)
 
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
-        val MODELS = listOf(
+        val CLAUDE = listOf(
             Model("claude-sonnet-5-6", "Sonnet 5.6", "Recommended. Quickest and most reliable in testing"),
             Model("claude-opus-5-6", "Opus 5.6", "Most capable, for unusual jobs"),
             Model("claude-haiku-5-5", "Haiku 5.5", "Cheapest, slower on long jobs"),
         )
 
-        /** Only offered with a proxy, because Anthropic's own service doesn't have them. */
-        val PROXY_MODELS = listOf(
-            Model("gpt-6.3-astra", "GPT-6.3 Astra", "Careful, but the slowest to answer", true),
-            Model("gpt-6.2-sol", "GPT-6.2 Sol", "In between", true),
-            Model("gpt-6.1-terra", "GPT-6.1 Terra", "In between", true),
-            Model("gpt-6-luna", "GPT-6 Luna", "The quickest of the four", true),
+        val GPT = listOf(
+            Model("gpt-6.2-sol", "GPT-6.2 Sol", "Recommended. Passed every test task"),
+            Model("gpt-6.1-terra", "GPT-6.1 Terra", "Costs half as much, about as quick"),
+            Model("gpt-6.3-astra", "GPT-6.3 Astra", "Most capable, slowest to answer"),
+            Model("gpt-6-luna", "GPT-6 Luna", "Quickest and cheapest of these"),
+        )
+
+        val ROUTED = listOf(
+            Model("anthropic/claude-sonnet-5.6", "Sonnet 5.6", "Recommended. Quickest and most reliable in testing"),
+            Model("anthropic/claude-opus-5.6", "Opus 5.6", "Most capable Claude, for unusual jobs"),
+            Model("openai/gpt-6.2-sol", "GPT-6.2 Sol", "Passed every test task"),
+            Model("google/gemini-4-neon", "Gemini 4 Neon", "Google. Passed a short test"),
+            Model("x-ai/grok-4.7", "Grok 4.7", "xAI. Passed a short test"),
         )
     }
 }

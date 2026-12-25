@@ -18,7 +18,7 @@ import android.widget.LinearLayout
 import dev.agentphone.Look.onPress
 import dev.agentphone.Look.put
 
-/** Permissions, the connection to Claude, and what the agent may do without asking. */
+/** Permissions, the AI connection, and what the agent may do without asking. */
 class SettingsActivity : Activity() {
     private lateinit var store: Store
     private lateinit var column: LinearLayout
@@ -54,7 +54,7 @@ class SettingsActivity : Activity() {
         val ownSpeech = SpeechPack.ready(this)
         group("Essentials") {
             row("Phone control", if (control) "On" else "Lets it tap and type for you", needed = !control) { connect.phoneControl() }
-            row("AI connection", if (connected) store.server?.substringAfter("://") ?: "Anthropic" else "The model that works out each step", needed = !connected) { connect.connection() }
+            row("AI connection", if (connected) (if (store.provider == Provider.OWN) store.server.orEmpty().substringAfter("://") else store.provider.title) else "The model that works out each step", needed = !connected) { connect.connection() }
             row("Model", store.modelName()) { connect.model() }
         }
         group("Safety") {

@@ -76,8 +76,15 @@ integration, and it can find its way around ones it has never seen.
 
 ## Get started
 
-You need a phone with **Android 13 or later**, and either an [Anthropic API key](https://platform.claude.com) or your own
-Claude-compatible server. You pay your provider for what you use.
+You need a phone with **Android 13 or later** and an API key from one of these. You pay the provider for what you use; each
+command usually costs pennies or less.
+
+| Provider | What you get |
+|---|---|
+| [OpenRouter](https://openrouter.ai/settings/keys) | One key for Claude, GPT, Gemini, Grok and many more |
+| [Anthropic](https://platform.claude.com/settings/keys) | Claude, straight from the maker |
+| [OpenAI](https://platform.openai.com/api-keys) | GPT, straight from the maker |
+| Your own server | Anything that speaks Anthropic's format, such as a proxy over Tailscale |
 
 1. Download the APK from the [latest release](https://github.com/adamentwistle/thumbless/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser.
 2. Open Thumbless. Setup has four steps, one for each finger:
@@ -85,7 +92,7 @@ Claude-compatible server. You pay your provider for what you use.
    | Step | Why |
    |---|---|
    | **Phone control** | Lets it read the screen, tap and type |
-   | **AI connection** | The model that works out each step. Your key is checked, then stored encrypted |
+   | **AI connection** | The model that works out each step. Pick a provider and paste your key. It is checked, then stored encrypted |
    | **Microphone** (optional) | Talk instead of typing |
    | **Contacts** (optional) | Lets it ask which Sam you mean |
 
@@ -154,8 +161,11 @@ Sonnet 5.6 is the default. These are the median times from the Android 17 emulat
 | GPT-6.3 Astra | 17 s | 34 s | 21/21 | 3/3 |
 
 The last column was affected by chats left over from earlier runs, and it is why Thumbless now checks your contacts.
-With that in place, the three models tested again (Sonnet, Opus and Luna) asked every time. The GPT models only appear when
-you use your own server.
+With that in place, the three models tested again (Sonnet, Opus and Luna) asked every time.
+
+Since version 0.8, Sonnet 5.6, GPT-6.2 Sol, Gemini 4 Neon and Grok 4.7 have also passed a short test through OpenRouter:
+opening the right part of an app and asking which Sam. All but Sonnet were also tested sending a message there. You can pick
+any other model that supports tools, but small ones often lose their way.
 
 </details>
 
@@ -163,7 +173,7 @@ you use your own server.
 
 | | |
 |---|---|
-| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose. Nothing is sent to it at other times. |
+| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. Nothing is sent to it at other times. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
 | **Contacts** | Looked up on the phone. Only names that match your command are sent, never numbers. |
 | **Messages** | Only from apps you pick, and kept in memory only. |
@@ -209,6 +219,7 @@ the released version first.
 | File | What it does |
 |---|---|
 | `Agent.kt` | The loop: ask the model, do the step, show it the new screen |
+| `Brain.kt` | Talks to Claude, OpenAI and OpenRouter |
 | `PhoneService.kt` | Reads the screen, taps, types and scrolls |
 | `Safety.kt` | Decides which presses need your OK |
 | `Routes.kt` | Saved routes, and matching names on screen |

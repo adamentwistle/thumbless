@@ -10,8 +10,8 @@ android {
         applicationId = "dev.agentphone"
         minSdk = 33
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.1"
+        versionCode = 9
+        versionName = "0.8"
         // Real phones, plus the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -33,6 +33,7 @@ android {
 
 dependencies {
     implementation("com.anthropic:anthropic-java:3.27.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0") // The version the Anthropic library brings anyway.
     implementation("k2-fsa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
     implementation("org.apache.commons:commons-compress:1.28.0")
     testImplementation("junit:junit:4.13.2")
