@@ -55,6 +55,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        watchDownload()
         speaker = Speaker(this, store) { refresh() } // Voice names only load once the engine is up.
         refresh()
     }
@@ -78,7 +79,8 @@ class SettingsActivity : Activity() {
             toggle("Ask before sending, paying or deleting", store.askFirst) { store.askFirst = it }
             toggle("Read answers aloud", store.speak) { store.speak = it }
             row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed)) { chooseVoice() }
-            if (store.speechProblem.isNotEmpty()) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
+            row("Better speech, on this phone", speechPackState()) { setUpSpeechPack() }
+            if (store.speechProblem.isNotEmpty() && !(SpeechPack.ready(this@SettingsActivity) && store.ownDictation)) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
             val known = store.routes().size
             row("What it has learned", if (known == 0) "Nothing yet" else if (known == 1) "1 thing it can do faster" else "$known things it can do faster") { showLessons() }
         }
@@ -301,6 +303,60 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    // ---- Speech models ----
+
+    private fun speechPackState() = when {
+        SpeechPack.progress != null -> SpeechPack.progress!!
+        SpeechPack.ready(this) -> if (store.ownDictation) "On. Works without internet" else "Downloaded, voices only"
+        SpeechPack.problem != null -> "${SpeechPack.problem} Tap to try again"
+        else -> "Hears you better and sounds more natural. ${SpeechPack.SIZE} download"
+    }
+
+    private fun setUpSpeechPack() {
+        val dialog = AlertDialog.Builder(this).setTitle("Better speech, on this phone")
+        when {
+            SpeechPack.progress != null -> dialog.setMessage("${SpeechPack.progress}. You can leave this screen while it works.")
+                .setPositiveButton("OK", null)
+                .setNegativeButton("Cancel download") { _, _ -> SpeechPack.remove(this) }
+            SpeechPack.ready(this) -> dialog
+                .setMessage("Your voice is turned into text on this phone and never sent anywhere. The text of your command still goes to the AI model you picked.")
+                .setPositiveButton(if (store.ownDictation) "Use the phone's dictation instead" else "Use it for dictation") { _, _ ->
+                    store.ownDictation = !store.ownDictation
+                    refresh()
+                }
+                .setNegativeButton("Remove") { _, _ ->
+                    SpeechPack.remove(this)
+                    if (store.voice.startsWith(Speaker.OWN)) store.voice = ""
+                    column.postDelayed(::refresh, 800)
+                }
+                .setNeutralButton("Close", null)
+            else -> dialog
+                .setMessage("Downloads speech models (${SpeechPack.SIZE}, about 750 MB once unpacked) so Thumbless can listen and talk without Google or the internet. English only.")
+                .setPositiveButton("Download on Wi-Fi") { _, _ -> fetchSpeech(wifiOnly = true) }
+                .setNeutralButton("Use mobile data too") { _, _ -> fetchSpeech(wifiOnly = false) }
+                .setNegativeButton("Not now", null)
+        }
+        dialog.show()
+    }
+
+    private fun fetchSpeech(wifiOnly: Boolean) {
+        SpeechPack.fetch(this, wifiOnly) { store.speechProblem = ""; refresh() }
+        watchDownload()
+    }
+
+    private var watching = false
+
+    /** Keeps the percentage on screen moving. */
+    private fun watchDownload() {
+        if (watching || SpeechPack.progress == null) return
+        watching = true
+        column.postDelayed({
+            watching = false
+            if (!isDestroyed && hasWindowFocus()) refresh()
+            if (!isDestroyed) watchDownload()
+        }, 1500)
+    }
+
     // ---- Voice ----
 
     private fun speaker() = speaker ?: Speaker(this, store).also { speaker = it }
@@ -313,6 +369,7 @@ class SettingsActivity : Activity() {
 
     /** "en-gb-x-gbb-network" means little to anyone, so say what it is and number it. */
     private fun voiceName(name: String): String {
+        if (name.startsWith(Speaker.OWN)) return OWN_VOICES.getOrNull(name.removePrefix(Speaker.OWN).toIntOrNull() ?: -1) ?: "Natural"
         val voices = speaker().voices()
         val voice = voices.firstOrNull { it.name == name } ?: return "Chosen voice"
         val number = voices.filter { it.locale == voice.locale }.indexOf(voice) + 1
@@ -322,17 +379,18 @@ class SettingsActivity : Activity() {
     private fun speedName(speed: Float) = SPEEDS.firstOrNull { it.first == speed }?.second ?: "normal speed"
 
     private fun chooseVoice() {
-        val voices = speaker().voices()
+        val own = if (SpeechPack.ready(this)) OWN_VOICES.indices.map { Speaker.OWN + it } else emptyList()
+        val voices = own + speaker().voices().map { it.name }
         if (voices.isEmpty()) {
             Toast.makeText(this, "Voices are still loading, or none are installed. Try again in a moment.", Toast.LENGTH_LONG).show()
             return
         }
         val before = store.voice
-        val names = listOf("Most natural available") + voices.map { voiceName(it.name) }
+        val names = listOf("Most natural available") + voices.map(::voiceName)
         AlertDialog.Builder(this)
             .setTitle("Voice")
-            .setSingleChoiceItems(names.toTypedArray(), voices.indexOfFirst { it.name == before } + 1) { _, index ->
-                store.voice = if (index == 0) "" else voices[index - 1].name
+            .setSingleChoiceItems(names.toTypedArray(), voices.indexOf(before) + 1) { _, index ->
+                store.voice = if (index == 0) "" else voices[index - 1]
                 speaker().say("Done. I sent it, and I'll tell you when they reply.")
             }
             .setPositiveButton("Save") { _, _ -> refresh() }
@@ -384,6 +442,8 @@ class SettingsActivity : Activity() {
     }
 
     companion object {
+        private val OWN_VOICES = List(5) { "Natural woman ${it + 1}" } + List(5) { "Natural man ${it + 1}" }
+
         private val SPEEDS = listOf(0.85f to "slower", 1f to "normal speed", 1.15f to "a bit faster", 1.3f to "faster", 1.5f to "much faster")
         private val MESSAGING = listOf("whatsapp", "messag", "telegram", "signal", "securesms", "discord", "slack", "viber", "wechat", "tencent.mm")
     }

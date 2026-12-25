@@ -59,6 +59,11 @@ class Store(context: Context) {
         get() = prefs.getFloat("voice_speed", 1f)
         set(value) = prefs.edit().putFloat("voice_speed", value).apply()
 
+    /** Whether to use the speech models on the phone, once they are there. */
+    var ownDictation: Boolean
+        get() = prefs.getBoolean("own_dictation", true)
+        set(value) = prefs.edit().putBoolean("own_dictation", value).apply()
+
     /** The speech service that last worked, tried first next time. */
     var speechService: String
         get() = prefs.getString("speech_service", "")!!
@@ -148,10 +153,10 @@ class Store(context: Context) {
 
         /** Only offered with a proxy, because Anthropic's own service doesn't have them. */
         val PROXY_MODELS = listOf(
-            "gpt-6.3-astra" to "GPT-6.3 Astra",
-            "gpt-6.2-sol" to "GPT-6.2 Sol",
-            "gpt-6.1-terra" to "GPT-6.1 Terra",
-            "gpt-6-luna" to "GPT-6 Luna",
+            "gpt-6.3-astra" to "GPT-6.3 Astra (OpenAI)",
+            "gpt-6.2-sol" to "GPT-6.2 Sol (OpenAI)",
+            "gpt-6.1-terra" to "GPT-6.1 Terra (OpenAI)",
+            "gpt-6-luna" to "GPT-6 Luna (OpenAI)",
         )
     }
 }

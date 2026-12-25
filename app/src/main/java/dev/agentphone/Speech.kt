@@ -16,11 +16,16 @@ import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
 
+interface Listener {
+    fun start()
+    fun stop()
+}
+
 /**
  * Turns speech into text. Phones ship with several speech services and the default one is not always
  * the one that works, so this goes through them until one does, and remembers it.
  */
-class Dictation(private val context: Context, private val store: Store, private val events: Events) {
+class Dictation(private val context: Context, private val store: Store, private val events: Events) : Listener {
     interface Events {
         fun onListening()
         fun onWords(text: String)
@@ -37,14 +42,14 @@ class Dictation(private val context: Context, private val store: Store, private 
     private var heard = Transcript()
     private var giveUpAt = 0L
 
-    fun start() {
+    override fun start() {
         failures.clear()
         giveUpAt = SystemClock.elapsedRealtime() + PATIENCE
         attempts = findAttempts()
         if (attempts.isEmpty()) events.onFailed("This phone has no speech service. Type instead.") else tryNext()
     }
 
-    fun stop() {
+    override fun stop() {
         attempts = emptyList()
         recognizer?.destroy()
         recognizer = null
@@ -202,6 +207,7 @@ class Dictation(private val context: Context, private val store: Store, private 
 class Speaker(private val context: Context, private val store: Store, private val onReady: () -> Unit = {}) {
     private var ready = false
     private var waiting: String? = null
+    private val local = LocalVoice(context)
     private lateinit var tts: TextToSpeech
 
     init {
@@ -235,6 +241,13 @@ class Speaker(private val context: Context, private val store: Store, private va
     }
 
     fun say(text: String) {
+        val own = store.voice.removePrefix(OWN).toIntOrNull().takeIf { store.voice.startsWith(OWN) }
+        if (SpeechPack.ready(context) && (own != null || store.voice.isEmpty())) {
+            if (ready) tts.stop()
+            local.say(text, own ?: 0, store.voiceSpeed)
+            return
+        }
+        local.quiet()
         if (!ready) {
             waiting = text
             return
@@ -245,7 +258,15 @@ class Speaker(private val context: Context, private val store: Store, private va
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "agent")
     }
 
-    fun close() = tts.shutdown()
+    fun close() {
+        local.quiet()
+        tts.shutdown()
+    }
+
+    companion object {
+        /** Marks a chosen voice as one of ours, e.g. "own:3". */
+        const val OWN = "own:"
+    }
 }
 
 /**

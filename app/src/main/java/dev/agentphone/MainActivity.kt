@@ -38,7 +38,7 @@ class MainActivity : Activity() {
     private lateinit var light: LightView
     private lateinit var heard: TextView
     private lateinit var hint: TextView
-    private var dictation: Dictation? = null
+    private var dictation: Listener? = null
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -337,13 +337,15 @@ class MainActivity : Activity() {
         listening.visibility = View.VISIBLE
         heard.text = ""
         hint.text = "Getting ready"
-        dictation = Dictation(this, store, object : Dictation.Events {
+        val events = object : Dictation.Events {
             override fun onListening() { hint.text = "Listening" }
             override fun onWords(text: String) { heard.text = text }
             override fun onLevel(level: Float) { light.level = level }
             override fun onDone(text: String) { heard.text = text; submit(text) }
             override fun onFailed(message: String) = failListening(message)
-        }).also { it.start() }
+        }
+        val own = store.ownDictation && SpeechPack.ready(this)
+        dictation = (if (own) LocalDictation(this, events) else Dictation(this, store, events)).also { it.start() }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
