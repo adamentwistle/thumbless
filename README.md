@@ -67,7 +67,9 @@ integration, and it can find its way around ones it has never seen.
   </tr>
 </table>
 
-- **Talk or type.** Use the app, or add its Quick Settings tile to talk to it from anywhere.
+- **"Hey Thumbless."** Say what you want without touching the phone, then answer its questions out loud: "yes, send it", or "make it half past six instead".
+- **Or talk and type.** Use the app, its Quick Settings tile, or hold the power button.
+- **Replies without opening the app.** It can answer a recent message through its notification, so nothing takes over your screen.
 - **Speech that can stay on your phone.** An optional download listens and talks without the internet, in English.
 - **Told when they reply.** After it sends a message, it lets you know when that person answers.
 - **At home on a foldable.** The layout opens up when your phone does.
@@ -107,6 +109,20 @@ command usually costs pennies or less.
 > If Android says phone control is a **restricted setting**, open Settings > Apps > Thumbless, tap the menu at the top right,
 > choose **Allow restricted settings**, and try again.
 
+## Hands-free
+
+Turn on **Settings > “Hey Thumbless”**, an 18 MB download. The phrase is recognised on the phone, and nothing is kept or sent
+until you say it. Android shows its microphone dot while it listens.
+
+| | |
+|---|---|
+| **When it listens** | While the screen is on, also while charging (the default), or always. Always uses the most battery |
+| **If the phone is locked** | It hears you, then asks you to unlock before doing anything |
+| **How well it works** | In tests with ten computer-made voices it caught about 95 in 100 from across a desk and 70 in 100 in a noisy, echoey room, with no false alarms in 5.4 hours of recorded speech |
+
+It works best with **Better speech**, which lets you say the phrase and the command in one breath. To start it by holding the
+power button instead, make Thumbless your phone's assistant in the same part of Settings.
+
 ## Use it from your computer
 
 Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
@@ -128,7 +144,9 @@ Then just ask: *"Tell me when Sam replies"*, or *"Reply to Priya that I'll call 
 
 > [!IMPORTANT]
 > Direct replies from your computer (`reply_to_message`) are sent **without** asking on the phone. Commands
-> (`run_command`) follow the same approval setting as everything else, and need the phone to be unlocked.
+> (`run_command`) follow the same approval setting as everything else, and need the phone to be unlocked. You can choose to
+> give those approvals from your computer. That is off by default, because the phone then has to trust your MCP client to
+> pass on your answer and not its own.
 
 ## How it works
 
@@ -185,8 +203,9 @@ any other model that supports tools, but small ones often lose their way.
 | **Passwords** | It refuses to type into password fields. |
 | **Your key** | Encrypted with Android's keystore. |
 
-**Ask before it sends, pays or deletes** is on by default. Leave it on. It recognises risky buttons by their English names,
-and otherwise relies on the model to flag them, so **it can miss one**. Text on screen can also try to mislead the model. It
+**Ask before it sends, pays or deletes** is on by default. Leave it on. It recognises risky buttons by their English names
+and by sitting next to something you typed, and otherwise relies on the model to flag them, so **it can miss one**. A spoken
+answer only counts as yes if it is a plain yes. Text on screen can also try to mislead the model. It
 is told to ignore instructions it finds there, but no AI does that perfectly.
 
 ## Disclaimer
@@ -226,7 +245,8 @@ the released version first.
 | `Agent.kt` | The loop: ask the model, do the step, show it the new screen |
 | `Brain.kt` | Talks to Claude, OpenAI and OpenRouter |
 | `PhoneService.kt` | Reads the screen, taps, types and scrolls |
-| `Safety.kt` | Decides which presses need your OK |
+| `Safety.kt`, `Spoken.kt` | Decide which presses need your OK, and what counts as yes |
+| `Wake.kt` | Listens for "Hey Thumbless" |
 | `Routes.kt` | Saved routes, and matching names on screen |
 | `People.kt` | Works out who you could mean |
 | `Speech.kt`, `LocalSpeech.kt` | Listening and talking, through Android or on the phone |
@@ -258,7 +278,7 @@ redistribute**. The [licence](LICENSE) has the full terms.
 ## Thanks
 
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs the on-phone speech, with Parakeet TDT 0.6B v2 (CC BY 4.0) for
-hearing and Supertonic 3 (OpenRAIL-M, which has use restrictions) for speaking. The typeface is
+hearing, a Zipformer keyword model (Apache 2.0) for the wake phrase, and Supertonic 3 (OpenRAIL-M, which has use restrictions) for speaking. The typeface is
 [Hanken Grotesk](app/licenses/HankenGrotesk-OFL.txt) (SIL Open Font License).
 
 <p align="center"><br><img src="assets/icon.svg" width="56" alt=""><br><sub>Four fingers. No thumbs needed.</sub></p>

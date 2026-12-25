@@ -15,6 +15,23 @@ object Safety {
     // View ids are the only clue on icon buttons with no label, e.g. com.whatsapp:id/send.
     private val riskyId = Regex("(^|_)(send|pay|buy|delete|purchase|submit)(_|$)", RegexOption.IGNORE_CASE)
 
+    /** Buttons that sit beside a text box without sending what is in it. */
+    private val harmless = Regex("\\b(clear|close|cancel|back|search|emoji|emoticon|emotive|sticker|gif|attach|gallery|camera|shortcuts|expand|collapse|language|voice search)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether a button is next to a text box that has something in it, on the side where Send goes. Its name can't be
+     * trusted: Google Messages turns "record a voice message" into Send as you type, and is slow to say so.
+     */
+    fun sitsWhereSendDoes(label: String, button: Box, filledFields: List<Box>): Boolean {
+        if (button.size == 0L || harmless.containsMatchIn(label)) return false
+        return filledFields.any { field ->
+            val middle = (button.top + button.bottom) / 2
+            val near = field.height + button.height
+            middle in (field.top - button.height / 2)..(field.bottom + near) && button.left >= (field.left + field.right) / 2 &&
+                button.width <= field.width && button.width < button.height * 5
+        }
+    }
+
     fun isRisky(label: String, viewId: String?): Boolean {
         val id = viewId?.substringAfterLast('/') ?: ""
         // A long label is content (a message, an article), not the name of a button.

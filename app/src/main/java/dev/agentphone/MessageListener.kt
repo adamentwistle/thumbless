@@ -69,6 +69,7 @@ class MessageListener : NotificationListenerService() {
         watches.entries.removeIf { it.value < now }
         val person = watches.keys.firstOrNull { Inbox.isFrom(message, it) } ?: return
         watches.remove(person)
+        lastAlert = message.id
         PhoneService.instance?.replyArrived(message)
     }
 
@@ -88,6 +89,32 @@ class MessageListener : NotificationListenerService() {
             if (person.isBlank()) throw ToolError("Say whose reply to watch for.")
             watches[person.trim()] = System.currentTimeMillis() + 12 * 60 * 60_000L
             return "Watching ${apps.joinToString()}. If the chat is in any other app the alert will not come, so tell the user to pick that app."
+        }
+
+        /** The newest message that can still be answered, by chat. */
+        private fun answerable(): List<Message> = inbox.after(0, 200).filter { !it.mine && replies.containsKey(it.chatKey) }
+            .groupBy { it.chatKey }.values.map { it.last() }
+
+        /** Chats the command could mean that can be answered without opening their app. Names only, never what was said. */
+        fun hint(command: String): String? {
+            if (instance == null) return null
+            val chats = answerable().ifEmpty { return null }
+            val named = People.matches(command, chats.flatMap { listOf(it.chat, it.sender) }.distinct()).values.flatten().toSet()
+            val found = chats.filter { it.chat in named || it.sender in named || it.id == lastAlert }.ifEmpty { return null }
+            return "Chats you can answer directly with reply_message: " + found.joinToString("; ") { "${it.chat} (${it.app})" }
+        }
+
+        /** The message the user was last told about, so "tell them yes" works. */
+        @Volatile private var lastAlert = 0
+
+        fun latestFrom(person: String): Message {
+            if (instance == null) throw ToolError("Notification access is off on the phone. Open the app instead.")
+            val chats = answerable()
+            val exact = chats.filter { it.chat.equals(person.trim(), ignoreCase = true) }
+            val found = exact.ifEmpty { chats.filter { Inbox.isFrom(it, person) } }
+            if (found.isEmpty()) throw ToolError("No recent message from $person can be answered directly. Open the app instead.")
+            if (found.size > 1) throw ToolError("More than one chat fits $person: ${found.joinToString { "${it.chat} (${it.app})" }}. Ask which one, or open the app.")
+            return found.single()
         }
 
         /** The user changed which apps may be read. Alerts already waiting stay. */

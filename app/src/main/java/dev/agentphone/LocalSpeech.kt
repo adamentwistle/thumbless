@@ -49,6 +49,9 @@ object SpeechPack {
         Part("notice", "asr-models/silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
     )
 
+    private val WAKE = Part("wake", "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2", "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a")
+    const val WAKE_SIZE = "18 MB"
+
     private val worker = Executors.newSingleThreadExecutor()
 
     /** What is happening now, or null when nothing is. */
@@ -63,12 +66,19 @@ object SpeechPack {
     /** Each folder only appears under its final name once it is complete. */
     fun ready(context: Context) = PARTS.all { File(home(context), it.folder).isDirectory }
 
+    fun wakeReady(context: Context) = File(home(context), WAKE.folder).isDirectory
+
+    /** The wake phrase stays: it is separate, small, and has its own switch. */
     fun remove(context: Context) {
         cancelled = true
-        worker.execute { home(context).deleteRecursively() }
+        worker.execute { PARTS.forEach { File(home(context), it.folder).deleteRecursively() } }
     }
 
-    fun fetch(context: Context, wifiOnly: Boolean, done: () -> Unit) {
+    fun fetch(context: Context, wifiOnly: Boolean, done: () -> Unit) = fetch(context, PARTS, wifiOnly, done)
+
+    fun fetchWake(context: Context, done: () -> Unit) = fetch(context, listOf(WAKE), wifiOnly = false, done)
+
+    private fun fetch(context: Context, parts: List<Part>, wifiOnly: Boolean, done: () -> Unit) {
         if (progress != null) return
         val app = context.applicationContext
         problem = null
@@ -76,8 +86,8 @@ object SpeechPack {
         progress = "Starting"
         worker.execute {
             try {
-                for ((index, part) in PARTS.withIndex()) {
-                    if (!File(home(app), part.folder).isDirectory) install(app, part, "${index + 1} of ${PARTS.size}", wifiOnly)
+                for ((index, part) in parts.withIndex()) {
+                    if (!File(home(app), part.folder).isDirectory) install(app, part, if (parts.size == 1) "it" else "${index + 1} of ${parts.size}", wifiOnly)
                 }
                 progress = null
                 Handler(Looper.getMainLooper()).post(done)
@@ -251,26 +261,34 @@ class LocalDictation(private val context: Context, private val events: Dictation
     private fun listen() {
         // Six seconds, so nothing is lost if the phone is too busy to keep up for a moment.
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2 * 6)
-        val microphone = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+        // After the wake phrase the microphone is already running, with the start of the command in it.
+        val handed = Wake.Handover.take()
+        val microphone = handed?.microphone
+            ?: AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         val vad = Vad(null, VadModelConfig(SileroVadModelConfig(File(Models.home, "notice/model.onnx").path, threshold = 0.45f, minSilenceDuration = 0.25f), sampleRate = RATE))
         try {
             if (microphone.state != AudioRecord.STATE_INITIALIZED) {
                 tell { onFailed("Another app is using the microphone") }
                 return
             }
-            microphone.startRecording()
+            if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) microphone.startRecording()
+            Log.i("AgentPhone", "dictation microphone open")
             tell { onListening() }
-            hear(microphone, vad)
+            hear(microphone, vad, handed?.before)
+            Log.i("AgentPhone", "dictation microphone closed")
         } finally {
             microphone.release()
             vad.release()
         }
     }
 
-    private fun hear(microphone: AudioRecord, vad: Vad) {
+    private fun hear(microphone: AudioRecord, vad: Vad, before: FloatArray?) {
         val began = SystemClock.elapsedRealtime()
         val chunk = ShortArray(WINDOW)
         val sound = Samples()
+        before?.let(sound::add)
+        // Up to here it is only the wake phrase, which doesn't count as having said something.
+        val command = if (before == null) 0 else before.size + TAIL
         var speechEnds = -1 // Position in samples of the last speech heard.
         var shownAt = 0
         while (running) {
@@ -284,7 +302,10 @@ class LocalDictation(private val context: Context, private val events: Dictation
             tell { onLevel((loudness * 9).coerceAtMost(1f)) }
             sound.add(samples)
             vad.acceptWaveform(samples)
-            if (vad.isSpeechDetected()) speechEnds = sound.size
+            // Joining halfway through a sentence, the detector can take a second or more to realise that it is speech,
+            // so loudness counts too. The first moment is only the end of the wake phrase.
+            val speaking = vad.isSpeechDetected() || (before != null && sound.size < before.size + RATE * 5 && loudness > 0.02f)
+            if (speaking && sound.size >= command) speechEnds = sound.size
             while (!vad.empty()) vad.pop()
 
             if (speechEnds < 0) {
@@ -293,7 +314,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
                     return
                 }
                 // Keep just enough from before the first word that its start isn't clipped.
-                sound.keepLast(RATE)
+                if (sound.size > command) sound.keepLast(RATE)
                 continue
             }
             val quiet = sound.size - speechEnds
@@ -365,6 +386,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         const val WINDOW = 512
         const val PATIENCE = 10_000L
         const val PAUSE = RATE * 17 / 10
+        const val TAIL = RATE * 7 / 10
         const val LONGEST = RATE * 60
     }
 }
@@ -373,8 +395,10 @@ class LocalDictation(private val context: Context, private val events: Dictation
 class LocalVoice(private val context: Context) {
     @Volatile private var turn = 0
     private var track: AudioTrack? = null
+    private var written = 0
 
-    fun say(text: String, voice: Int, speed: Float) {
+    /** [done] runs once the last word has been heard, not merely worked out. Not called if something newer is said. */
+    fun say(text: String, voice: Int, speed: Float, done: () -> Unit = {}) {
         Models.home = SpeechPack.home(context)
         val mine = ++turn
         quiet()
@@ -389,6 +413,8 @@ class LocalVoice(private val context: Context) {
                 if (mine != turn) return@use
                 play(audio.samples, audio.sampleRate, mine)
             }
+            val left = synchronized(this) { track?.let { (written - it.playbackHeadPosition).coerceAtLeast(0) * 1000L / it.sampleRate } ?: 0L }
+            Handler(Looper.getMainLooper()).postDelayed({ if (mine == turn) done() }, left + 150)
         }
     }
 
@@ -396,6 +422,7 @@ class LocalVoice(private val context: Context) {
         synchronized(this) {
             track?.let { it.pause(); it.flush(); it.release() }
             track = null
+            written = 0
         }
     }
 
@@ -410,6 +437,7 @@ class LocalVoice(private val context: Context) {
         }
         try {
             output.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            synchronized(this) { written += samples.size }
         } catch (e: IllegalStateException) {
             Log.i("AgentPhone", "Speech was cut short") // Something newer to say, or the user moved on.
         }

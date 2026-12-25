@@ -32,6 +32,8 @@ class PhoneService : AccessibilityService() {
         private set
     lateinit var desk: DeskServer
         private set
+    lateinit var wake: Wake
+        private set
 
     @Volatile private var lastEventAt = 0L
     private var elements = mapOf<Int, Element>()
@@ -42,8 +44,10 @@ class PhoneService : AccessibilityService() {
         val store = Store(this)
         agent = Agent(this, store)
         desk = DeskServer(this, store)
+        wake = Wake(this, store)
         instance = this
         if (store.deskOn) desk.start()
+        wake.begin()
     }
 
     /** Someone the user is waiting on has written. */
@@ -58,6 +62,9 @@ class PhoneService : AccessibilityService() {
         }
     }
 
+    /** The agent started or finished, which decides whether to listen for the wake phrase. */
+    fun wakeChanged() = mainExecutor.execute { if (instance != null) wake.update() }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.packageName != packageName) lastEventAt = SystemClock.uptimeMillis()
     }
@@ -66,6 +73,7 @@ class PhoneService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        wake.end()
         desk.stop()
         agent.stop()
         overlay.destroy()
@@ -259,6 +267,13 @@ class PhoneService : AccessibilityService() {
         .filter { it.isNotEmpty() }
         .joinToString("\n")
 
+    /** Whether pressing this could send what has been typed, judged by where it is rather than what it is called. */
+    fun mightSend(target: Element): Boolean {
+        if (target.node.isEditable) return false
+        val fields = elements.values.map { it.node }.filter { it.isEditable && it.refresh() && !it.isShowingHintText && !it.text.isNullOrBlank() }
+        return Safety.sitsWhereSendDoes(target.label, visibleBox(target.node), fields.map(::visibleBox))
+    }
+
     /** Apps redraw while the user is deciding. Finds the same button again, or null if unsure. */
     fun findAgain(old: Element): Element? {
         if (old.node.refresh()) return old
@@ -269,7 +284,7 @@ class PhoneService : AccessibilityService() {
     }
 
     /** Waits for a named thing to appear, for when a route runs ahead of the screen. */
-    fun waitFor(target: String, id: String, field: Boolean, lookFurther: Boolean = false, maxMs: Long = 8000): Element {
+    fun waitFor(target: String, id: String, field: Boolean, lookFurther: Boolean = false, last: Boolean = false, maxMs: Long = 8000): Element {
         val began = SystemClock.uptimeMillis()
         var end = began + maxMs
         val scrollAt = began + 1800
@@ -278,9 +293,9 @@ class PhoneService : AccessibilityService() {
             describeScreen()
             val now = elements.values.toList()
             val candidates = now.map {
-                Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable, it.node.isClickable)
+                Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable, it.node.isClickable, it.node.isCheckable)
             }
-            Targets.pick(candidates, target, id, field)?.let { return now[it] }
+            Targets.pick(candidates, target, id, field, last)?.let { return now[it] }
             if (lookFurther && scrolls < 8 && SystemClock.uptimeMillis() > scrollAt) {
                 // It has had time to load, so it is probably further down.
                 try {

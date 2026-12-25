@@ -41,6 +41,9 @@ class Overlay(private val service: PhoneService) {
     /** Cards on their way out, which must still get out of the way of a touch or a picture. */
     private val leaving = mutableSetOf<View>()
     private var showingResult = false
+
+    /** The hand on the question card, which moves while it listens. */
+    private var mark: Mark? = null
     private val store = Store(service)
     private val speaker = Speaker(service, store)
 
@@ -57,30 +60,53 @@ class Overlay(private val service: PhoneService) {
             hideRim()
             showResult(text, summary)
         }
-        speak(text)
+        val handsFree = service.agent.handsFree && summary.isNotEmpty()
+        // "Which Sam do you mean?" is no use to someone across the room unless they can just answer it.
+        val more = if (handsFree && '?' in text) ({ if (showingResult) { hide(); openMic(MainActivity.ACTION_WAKE) } }) else ({})
+        speak(text, handsFree, more)
     }
 
     /** Blocks the agent's thread until the user answers. Stopping the agent interrupts the wait. */
-    fun confirm(title: String, detail: String, yes: String): Boolean = ask(title, if (detail.isEmpty()) "" else "“$detail”", yes, null) == true
+    fun confirm(title: String, detail: String, yes: String): Spoken = ask(title, if (detail.isEmpty()) "" else "“$detail”", yes, null)!!
 
     /** The question on screen now, if any. */
     @Volatile var question: String? = null
         private set
 
-    /** Null means nobody answered within [seconds]. */
-    fun ask(title: String, detail: String, yes: String, seconds: Long?): Boolean? {
-        val answer = CompletableFuture<Boolean>()
+    /** Tells this question from the ones before it, so a late answer can't land on the wrong one. */
+    @Volatile var questionId = 0
+        private set
+
+    @Volatile private var waiting: CompletableFuture<Spoken>? = null
+
+    /** An answer from the notification or the user's computer. False if the question has gone. */
+    @Synchronized fun answer(id: Int, yes: Boolean): Boolean =
+        id == questionId && waiting?.complete(if (yes) Spoken.Yes else Spoken.No) == true
+
+    /** Null means nobody answered within [seconds]. [remote] lets it be answered from elsewhere too. */
+    fun ask(title: String, detail: String, yes: String, seconds: Long?, remote: Boolean = true): Spoken? {
+        val answer = CompletableFuture<Spoken>()
+        val handsFree = remote && service.agent.handsFree
+        if (remote) synchronized(this) { questionId++; waiting = answer }
         val whole = if (detail.isEmpty()) title else "$title\n\n$detail"
         question = whole
-        main.post { showQuestion(title, detail, yes) { answer.complete(it) } }
-        speak(whole)
+        main.post { showQuestion(title, detail, yes, handsFree) { answer.complete(if (it) Spoken.Yes else Spoken.No) } }
+        if (remote) Questions.show(service, questionId, title, detail, yes)
+        speak(if (detail.isEmpty()) title else "$title $detail", handsFree) { if (handsFree && !answer.isDone) hearAnswer(answer, tries = 3) }
         try {
             return if (seconds == null) answer.get() else answer.get(seconds, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
             return null
         } finally {
             question = null
-            main.post { hide() }
+            waiting = null
+            Questions.clear(service)
+            main.post {
+                speaker.quiet()
+                ears?.stop()
+                ears = null
+                hide()
+            }
         }
     }
 
@@ -137,8 +163,28 @@ class Overlay(private val service: PhoneService) {
         }
     }
 
-    fun speak(text: String) {
-        if (store.speak) main.post { speaker.say(text) }
+    /** [always] talks even if reading aloud is off, for someone who isn't at the phone. */
+    fun speak(text: String, always: Boolean = false, done: () -> Unit = {}) {
+        if (store.speak || always) main.post { speaker.say(text, done) }
+    }
+
+    private var ears: Listener? = null
+
+    /** Listens for a spoken yes, no or change. The buttons keep working all the while. */
+    private fun hearAnswer(answer: CompletableFuture<Spoken>, tries: Int) {
+        if (service.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        ears?.stop()
+        val events = object : Dictation.Events {
+            override fun onListening() { mark?.mood = Mark.Mood.LISTENING }
+            override fun onWords(text: String) {}
+            override fun onLevel(level: Float) { mark?.level = level }
+            override fun onDone(text: String) { mark?.mood = Mark.Mood.STILL; Spoken.read(text).let { android.util.Log.i("AgentPhone", "spoken answer: ${it.javaClass.simpleName}"); answer.complete(it) } }
+            override fun onFailed(message: String) {
+                mark?.mood = Mark.Mood.STILL
+                if (tries > 1 && !answer.isDone) hearAnswer(answer, tries - 1)
+            }
+        }
+        ears = Listener.make(service, store, events).also { it.start() }
     }
 
     /** Clears a finished task's card, but never a question or a running task. */
@@ -174,8 +220,8 @@ class Overlay(private val service: PhoneService) {
         }
     }
 
-    private fun openMic() = service.startActivity(
-        Intent(service, MainActivity::class.java).setAction(MainActivity.ACTION_LISTEN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    private fun openMic(action: String = MainActivity.ACTION_LISTEN) = service.startActivity(
+        Intent(service, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 
     // ---- The three cards ----
@@ -226,11 +272,11 @@ class Overlay(private val service: PhoneService) {
         body.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
 
-    private fun showQuestion(title: String, detail: String, yes: String, answer: (Boolean) -> Unit) {
+    private fun showQuestion(title: String, detail: String, yes: String, handsFree: Boolean, answer: (Boolean) -> Unit) {
         val body = Look.column(service) {
             background = surface(32)
             setPadding(dp(22), dp(24), dp(22), dp(20))
-            addView(Mark(service, 32).apply { translationX = -dp(6).toFloat() }) // Lines the hand up with the text.
+            addView(Mark(service, 32).apply { translationX = -dp(6).toFloat(); mark = this }) // Lines the hand up with the text.
             put(Look.headline(service, title, 23f), 18)
             if (detail.isNotEmpty()) {
                 put(
@@ -244,6 +290,7 @@ class Overlay(private val service: PhoneService) {
                     16,
                 )
             }
+            if (handsFree) put(Look.body(service, "Say yes, no, or what to change."), 14)
             put(
                 LinearLayout(service).apply {
                     // The button that does something is the solid one, and always last.

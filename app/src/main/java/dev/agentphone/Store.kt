@@ -77,6 +77,20 @@ class Store(context: Context) {
         get() = prefs.getBoolean("speak", true)
         set(value) = prefs.edit().putBoolean("speak", value).apply()
 
+    /** Whether to listen for "Hey Thumbless". */
+    var wakeOn: Boolean
+        get() = prefs.getBoolean("wake", false)
+        set(value) = prefs.edit().putBoolean("wake", value).apply()
+
+    var wakeWhen: Wake.Companion.When
+        get() = Wake.Companion.When.entries.firstOrNull { it.name == prefs.getString("wake_when", null) } ?: Wake.Companion.When.CHARGING
+        set(value) = prefs.edit().putString("wake_when", value.name).apply()
+
+    /** Whether the user's computer may answer the yes/no questions. */
+    var deskApprove: Boolean
+        get() = prefs.getBoolean("desk_approve", false)
+        set(value) = prefs.edit().putBoolean("desk_approve", value).apply()
+
     /** Name of the chosen voice; empty means the most natural one available. */
     var voice: String
         get() = prefs.getString("voice", "")!!
@@ -168,6 +182,17 @@ class Store(context: Context) {
     fun saveRoute(route: Route) {
         val kept = (routes().filter { it.name != route.name } + route).takeLast(30)
         prefs.edit().putString("routes", JSONArray(kept.map { it.toJson() }).toString()).apply()
+    }
+
+    /** Counts a saved route going wrong. After three in a row it costs more time than it saves, so it is dropped. */
+    fun routeFailed(name: String) = changeRoute(name) { if (it.fails >= 2) null else it.copy(fails = it.fails + 1) }
+
+    fun routeWorked(name: String) = changeRoute(name) { it.copy(fails = 0) }
+
+    private fun changeRoute(name: String, change: (Route) -> Route?) {
+        val now = routes()
+        val next = now.mapNotNull { if (it.name == name) change(it) else it }
+        if (next != now) prefs.edit().putString("routes", JSONArray(next.map { it.toJson() }).toString()).apply()
     }
 
     fun removeRoute(name: String) =

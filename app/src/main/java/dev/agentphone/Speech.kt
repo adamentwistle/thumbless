@@ -12,11 +12,22 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
 
 interface Listener {
+    companion object {
+        /** On-phone speech if the user has it, or else the phone's own service. */
+        fun make(context: Context, store: Store, events: Dictation.Events): Listener =
+            if (store.ownDictation && SpeechPack.ready(context)) LocalDictation(context, events)
+            else {
+                Wake.Handover.take()?.microphone?.release() // The phone's service opens its own.
+                Dictation(context, store, events)
+            }
+    }
+
     fun start()
     fun stop()
 
@@ -215,6 +226,7 @@ class Dictation(private val context: Context, private val store: Store, private 
 class Speaker(private val context: Context, private val store: Store, private val onReady: () -> Unit = {}) {
     private var ready = false
     private var waiting: String? = null
+    private var waitingDone: () -> Unit = {}
     private val local = LocalVoice(context)
     private lateinit var tts: TextToSpeech
 
@@ -230,7 +242,7 @@ class Speaker(private val context: Context, private val store: Store, private va
         ready = status == TextToSpeech.SUCCESS
         if (!ready) return
         onReady()
-        waiting?.let(::say)
+        waiting?.let { say(it, waitingDone) }
         waiting = null
     }
 
@@ -248,22 +260,39 @@ class Speaker(private val context: Context, private val store: Store, private va
             )
     }
 
-    fun say(text: String) {
+    /** [done] runs once it has finished talking. */
+    fun say(text: String, done: () -> Unit = {}) {
         val own = store.voice.removePrefix(OWN).toIntOrNull().takeIf { store.voice.startsWith(OWN) }
         if (SpeechPack.ready(context) && (own != null || store.voice.isEmpty())) {
             if (ready) tts.stop()
-            local.say(text, own ?: 0, store.voiceSpeed)
+            local.say(text, own ?: 0, store.voiceSpeed, done)
             return
         }
         local.quiet()
         if (!ready) {
             waiting = text
+            waitingDone = done
             return
         }
         val voices = voices()
         (voices.firstOrNull { it.name == store.voice } ?: voices.firstOrNull())?.let { tts.voice = it }
         tts.setSpeechRate(store.voiceSpeed)
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "agent")
+        val id = "agent-${++said}"
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(finished: String?) { if (finished == id) Handler(Looper.getMainLooper()).postDelayed(done, 150) }
+            @Deprecated("Deprecated in Java")
+            override fun onError(failed: String?) = onDone(failed)
+        })
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    private var said = 0
+
+    /** Stops talking. */
+    fun quiet() {
+        local.quiet()
+        if (ready) tts.stop()
     }
 
     fun close() {

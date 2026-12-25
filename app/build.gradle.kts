@@ -10,8 +10,8 @@ android {
         applicationId = "dev.agentphone"
         minSdk = 33
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.8"
+        versionCode = 10
+        versionName = "0.9"
         // Real phones, plus the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

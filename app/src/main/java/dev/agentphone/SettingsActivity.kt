@@ -25,6 +25,9 @@ class SettingsActivity : Activity() {
     private lateinit var connect: Connect
     private var speaker: Speaker? = null
 
+    /** Android stops showing the request after two refusals, so a second tap goes to its settings page. */
+    private var shouldAskForNotices = true
+
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         store = Store(this)
@@ -63,12 +66,32 @@ class SettingsActivity : Activity() {
                 "Know who I mean", if (contacts) "On. It asks when two people share a name" else "Checks your contacts, so it can ask which Sam",
                 needed = !contacts,
             ) { connect.contacts() }
+            val notices = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+            row("Questions in notifications", if (notices) "On. You can answer from a watch too" else "Lets you answer from a watch too") {
+                if (notices || !shouldAskForNotices) startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                else requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4)
+                shouldAskForNotices = false
+            }
         }
         group("Voice") {
             toggle("Read answers aloud", store.speak) { store.speak = it }
             row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed).lowercase()) { chooseVoice() }
             row("Better speech, on this phone", speechPackState()) { setUpSpeechPack() }
             if (store.speechProblem.isNotEmpty() && !(ownSpeech && store.ownDictation)) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
+        }
+        group("Hands-free") {
+            val downloading = SpeechPack.progress != null
+            row(
+                "“Hey Thumbless”",
+                when {
+                    !store.wakeOn -> "Start by voice, without touching the phone"
+                    !SpeechPack.wakeReady(this@SettingsActivity) -> if (downloading) SpeechPack.progress!! else "Not downloaded yet. Tap to try again"
+                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED -> "Needs the microphone. Tap to allow it"
+                    else -> "On. " + store.wakeWhen.title
+                },
+            ) { setUpWake() }
+            val assistant = getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)
+            row("Hold the power button", if (assistant) "Thumbless is your phone's assistant" else "Make Thumbless your phone's assistant") { setUpAssistant() }
         }
         group("Memory") {
             val known = store.routes().size
@@ -242,6 +265,13 @@ class SettingsActivity : Activity() {
             this, "Use from my computer",
             "On, at port ${DeskServer.PORT}. " + when (count) { 0 -> "No computer has been let in yet."; 1 -> "1 computer is allowed in."; else -> "$count computers are allowed in." },
         )
+        sheet.body.addView(
+            Look.column(this) {
+                setPadding(dp(6), 0, dp(8), 0)
+                addView(Look.toggle(context, "Answer its questions from the computer", store.deskApprove) { store.deskApprove = it })
+            },
+        )
+        sheet.note("When this is on, Claude passes your yes or no to the phone. It is told never to answer for you, but nothing on the phone can check that.", 0)
         if (count > 0) sheet.button("Forget computers") { store.pairedKeys = emptySet() }
         sheet.button("Turn off", Look.Kind.DANGER) { store.deskOn = false; service.desk.stop(); refresh() }.show()
     }
@@ -307,6 +337,52 @@ class SettingsActivity : Activity() {
             if (!isDestroyed) watchDownload()
         }, 1500)
     }
+
+    // ---- Hands-free ----
+
+    private fun setUpWake() {
+        val allowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (store.wakeOn && SpeechPack.wakeReady(this) && allowed) {
+            val sheet = Sheet(this, "“Hey Thumbless”", "When should it listen?")
+            for (choice in Wake.Companion.When.entries) {
+                sheet.choice(choice.title, choice.about, choice == store.wakeWhen) {
+                    store.wakeWhen = choice
+                    sheet.dismiss()
+                    wakeChanged()
+                }
+            }
+            sheet.button("Turn off", Look.Kind.DANGER) { store.wakeOn = false; wakeChanged() }.show()
+            return
+        }
+        val sheet = Sheet(
+            this, "“Hey Thumbless”",
+            "Say it, then what you want, in one go or after the taps you hear. When it has a question, just answer out loud.\n\n" +
+                "It listens on the phone and keeps nothing. Nothing is sent anywhere until you have said the phrase. Android shows its microphone dot the whole time, and it uses some battery.",
+        )
+        if (!SpeechPack.ready(this)) sheet.note("Works best with Better speech, just above. Without it, wait for the taps before you talk.", 0)
+        sheet.button(if (SpeechPack.wakeReady(this)) "Turn on" else "Turn on (${SpeechPack.WAKE_SIZE} download)", Look.Kind.SOLID) {
+            store.wakeOn = true
+            if (!allowed) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 3)
+            if (!SpeechPack.wakeReady(this)) {
+                SpeechPack.fetchWake(this) { wakeChanged() }
+                watchDownload()
+            }
+            wakeChanged()
+        }.button("Not now").show()
+    }
+
+    private fun wakeChanged() {
+        PhoneService.instance?.wakeChanged()
+        refresh()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) = wakeChanged()
+
+    private fun setUpAssistant() = Sheet(
+        this, "Hold the power button",
+        "On the next screen, choose Thumbless as the digital assistant app. Then holding the power button, or swiping up from a bottom corner, starts it listening.\n\n" +
+            "It replaces the assistant you have now, such as Gemini. On some phones the power button has its own setting to change too.",
+    ).button("Open Android settings", Look.Kind.SOLID) { openVoiceInput() }.button("Not now").show()
 
     // ---- Voice ----
 

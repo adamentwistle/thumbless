@@ -3,10 +3,12 @@ package dev.agentphone
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
@@ -53,6 +55,13 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var done: ImageView
     private var dictation: Listener? = null
+    private lateinit var home: View
+
+    /** Woken by voice, so the rest is done by voice too. */
+    private var handsFree = false
+
+    /** Showing over a locked screen, where only the listening screen may be seen, never what was said before. */
+    private var guest = false
 
     /** What the middle of the screen shows now, so it is only rebuilt and animated when that changes. */
     private var shown: Any? = null
@@ -70,7 +79,8 @@ class MainActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         val root = FrameLayout(this)
         root.addView(LightView(this, LightView.HOME, 30), MATCH_PARENT, MATCH_PARENT)
-        root.addView(home(), MATCH_PARENT, MATCH_PARENT)
+        home = home()
+        root.addView(home, MATCH_PARENT, MATCH_PARENT)
         listening = listeningScreen()
         root.addView(listening, MATCH_PARENT, MATCH_PARENT)
         setContentView(root)
@@ -91,7 +101,19 @@ class MainActivity : Activity() {
 
     private fun handle(intent: Intent) {
         when (intent.action) {
-            ACTION_LISTEN -> listen()
+            ACTION_LISTEN -> { handsFree = false; listen() }
+            ACTION_WAKE, Intent.ACTION_ASSIST -> {
+                // A cold start can deliver the same request twice, and the second would cut off what is being said.
+                if (SystemClock.elapsedRealtime() - wokenAt < 1500) return
+                wokenAt = SystemClock.elapsedRealtime()
+                handsFree = intent.action == ACTION_WAKE
+                guest = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                setShowWhenLocked(guest)
+                setTurnScreenOn(true)
+                home.visibility = if (guest) View.INVISIBLE else View.VISIBLE
+                if (handsFree) Chime.play()
+                listen()
+            }
             // Only fills in the box. Nothing runs until the user presses send.
             ACTION_FILL -> intent.getStringExtra("say")?.let { say -> input.post { fill(say.take(500)) } }
         }
@@ -190,7 +212,7 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER
             setColorFilter(Look.INK)
             background = Look.pressable(Look.rounded(context, Color.WHITE, 25), Color.argb(40, 4, 7, 20))
-            onPress { if (input.text.isBlank()) listen() else submit(input.text.toString()) }
+            onPress { handsFree = false; if (input.text.isBlank()) listen() else submit(input.text.toString()) }
         }
         addView(go, LinearLayout.LayoutParams(dp(50), dp(50)))
         showGo()
@@ -423,6 +445,7 @@ class MainActivity : Activity() {
     private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
 
     private fun submit(text: String) {
+        if (guest && text.isNotBlank()) return unlockThen { submit(text) }
         val service = PhoneService.instance
         when {
             text.isBlank() -> return
@@ -435,10 +458,37 @@ class MainActivity : Activity() {
                 go.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 input.setText("")
                 stopListening()
-                service.agent.start(text.trim())
+                service.agent.start(text.trim(), handsFree)
+                handsFree = false
                 moveTaskToBack(true)
             }
         }
+    }
+
+    /** A phone kept unlocked by Android goes straight through; otherwise it asks for a face, finger or PIN. */
+    private fun unlockThen(work: () -> Unit) {
+        hint.text = "Unlock to carry on"
+        hand.mood = Mark.Mood.STILL
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    guest = false
+                    setShowWhenLocked(false)
+                    home.visibility = View.VISIBLE
+                    work()
+                }
+                override fun onDismissCancelled() = stopListening()
+                override fun onDismissError() = stopListening()
+            },
+        )
+    }
+
+    private fun leaveLockScreen() {
+        guest = false
+        handsFree = false
+        setShowWhenLocked(false)
+        moveTaskToBack(true)
     }
 
     // ---- Voice ----
@@ -501,6 +551,8 @@ class MainActivity : Activity() {
     private fun stopListening() {
         dictation?.stop()
         dictation = null
+        PhoneService.instance?.wake?.paused = false
+        if (guest) leaveLockScreen()
         light.level = 0f
         hand.level = 0f
         hand.mood = Mark.Mood.STILL
@@ -541,6 +593,7 @@ class MainActivity : Activity() {
         }
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
         dictation?.stop()
+        PhoneService.instance?.wake?.paused = true
         openListening()
         heard.text = ""
         hint.text = "Getting ready"
@@ -551,13 +604,17 @@ class MainActivity : Activity() {
                 hand.mood = Mark.Mood.LISTENING
                 listening.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
             }
-            override fun onWords(text: String) { say(text) }
+            override fun onWords(text: String) { say(if (handsFree) Wake.trim(text) else text) }
             override fun onLevel(level: Float) { light.level = level; hand.level = level }
-            override fun onDone(text: String) { heard.text = text; submit(text) }
+            override fun onDone(text: String) {
+                val command = if (handsFree) Wake.trim(text) else text
+                if (command.isBlank()) return onFailed("I didn't catch that")
+                heard.text = command
+                submit(command)
+            }
             override fun onFailed(message: String) = failListening(message)
         }
-        val own = store.ownDictation && SpeechPack.ready(this)
-        dictation = (if (own) LocalDictation(this, events) else Dictation(this, store, events)).also { it.start() }
+        dictation = Listener.make(this, store, events).also { it.start() }
     }
 
     /** New words fade in; the ones already there stay put. */
@@ -588,7 +645,10 @@ class MainActivity : Activity() {
 
     companion object {
         const val ACTION_LISTEN = "dev.agentphone.LISTEN"
+        const val ACTION_WAKE = "dev.agentphone.WAKE"
         const val ACTION_FILL = "dev.agentphone.FILL"
+
+        private var wokenAt = 0L
 
         private val IDEAS = listOf(
             Idea(R.drawable.ic_chat, "Text {someone} on WhatsApp: {message}", "Message"),

@@ -68,7 +68,7 @@ class KnownActivity : Activity() {
         background = Look.pressable(Look.glass(context, 24))
         setPadding(dp(18), dp(18), dp(18), dp(18))
         addView(Look.text(context, Look.sentence(route.say.ifBlank { route.purpose }), 18f, 560).apply { setLineSpacing(0f, 1.18f) })
-        put(Look.text(context, "${route.purpose}  ·  ${route.steps.size} steps", 14f, 450, Look.MUTED).apply { setLineSpacing(0f, 1.2f) }, 10)
+        put(Look.text(context, "${route.purpose}  ·  ${route.steps.size} steps" + (if (route.fails > 0) "  ·  went wrong last time" else ""), 14f, 450, Look.MUTED).apply { setLineSpacing(0f, 1.2f) }, 10)
         if (open == route.name) {
             put(steps(context, route.steps.map(::describe)), 18)
             put(
