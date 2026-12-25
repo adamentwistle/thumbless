@@ -1,35 +1,56 @@
 package dev.agentphone
 
-import android.animation.ValueAnimator
-import android.annotation.SuppressLint
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.StateListAnimator
+import android.animation.TimeInterpolator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.RuntimeShader
+import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.SystemClock
+import android.graphics.drawable.StateListDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
-import android.view.RoundedCorner
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 
-/** Colours, type and the moving light, shared by every screen and by the card over other apps. */
+/** Colours, type, controls and motion, shared by every screen and by the card over other apps. */
 object Look {
     val INK = Color.rgb(4, 7, 20)
-    val BLUE = Color.rgb(34, 132, 236)
-    val MUTED = Color.argb(170, 214, 226, 255)
-    val CARD = Color.argb(26, 190, 212, 255)
-    val LINE = Color.argb(30, 200, 220, 255)
+    val PANEL = Color.rgb(14, 19, 38)
+    val SKY = Color.rgb(134, 190, 255)
+    val MUTED = Color.argb(176, 214, 226, 255)
+    val CARD = Color.argb(24, 190, 212, 255)
+    val LINE = Color.argb(28, 200, 220, 255)
+    val DANGER = Color.rgb(255, 138, 138)
+
+    /** Quick to start, slow to settle. Used for everything that moves. */
+    val EASE: TimeInterpolator = PathInterpolator(0.16f, 1f, 0.3f, 1f)
 
     fun dp(context: Context, value: Number) = (value.toFloat() * context.resources.displayMetrics.density).toInt()
 
-    fun text(context: Context, value: String, size: Float, weight: Int = 450, color: Int = Color.WHITE) = TextView(context).apply {
+    // ---- Type ----
+
+    fun text(context: Context, value: CharSequence, size: Float, weight: Int = 450, color: Int = Color.WHITE) = TextView(context).apply {
         text = value
         textSize = size
         setTextColor(color)
@@ -42,181 +63,203 @@ object Look {
         view.includeFontPadding = false
     }
 
-    fun headline(context: Context, value: String) = text(context, value, 38f, 650).apply {
-        letterSpacing = -0.025f
-        setLineSpacing(0f, 1.04f)
+    fun headline(context: Context, value: String, size: Float = 40f) = text(context, value, size, 620).apply {
+        letterSpacing = -0.032f
+        setLineSpacing(0f, 0.9f)
+        isAccessibilityHeading = true
     }
+
+    fun body(context: Context, value: CharSequence, color: Int = MUTED) = text(context, value, 15.5f, 430, color).apply { setLineSpacing(0f, 1.24f) }
+
+    /** A command such as "Text {who} on WhatsApp", with the parts that change picked out in colour. */
+    fun sentence(say: String): CharSequence {
+        val out = SpannableStringBuilder()
+        var at = 0
+        for (blank in Regex("\\{([^{}]*)\\}").findAll(say)) {
+            out.append(say, at, blank.range.first)
+            out.append(blank.groupValues[1].replace('_', ' '), ForegroundColorSpan(SKY), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            at = blank.range.last + 1
+        }
+        return out.append(say.substring(at))
+    }
+
+    // ---- Surfaces ----
 
     fun rounded(context: Context, color: Int, radius: Number, line: Int = 0) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(context, radius).toFloat()
-        if (line != 0) setStroke(dp(context, 1), line)
+        if (line != 0) setStroke(maxOf(1, dp(context, 0.75)), line)
     }
 
-    fun pressable(shape: Drawable): Drawable = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 255, 255)), shape, shape)
+    /** Lit from above, like a sheet of glass. */
+    fun glass(context: Context, radius: Number) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(Color.argb(38, 196, 216, 255), Color.argb(18, 180, 205, 255)),
+    ).apply {
+        cornerRadius = dp(context, radius).toFloat()
+        setStroke(maxOf(1, dp(context, 0.75)), LINE)
+    }
 
-    /** The warm gradient, kept for the one thing on a screen that needs attention. */
-    fun attention(context: Context) = GradientDrawable(
-        GradientDrawable.Orientation.LEFT_RIGHT,
-        intArrayOf(Color.rgb(255, 158, 88), Color.rgb(228, 84, 160), Color.rgb(140, 84, 232)),
-    ).apply { cornerRadius = dp(context, 24).toFloat() }
+    fun pressable(shape: Drawable, tint: Int = Color.argb(40, 255, 255, 255)): Drawable =
+        RippleDrawable(ColorStateList.valueOf(tint), shape, shape)
 
-    fun pill(context: Context, label: String, shape: Drawable, onClick: () -> Unit) = text(context, label, 15f, 600).apply {
-        background = pressable(shape)
-        gravity = Gravity.CENTER
-        minHeight = dp(context, 44)
-        setPadding(dp(context, 18), dp(context, 8), dp(context, 18), dp(context, 8))
-        contentDescription = label
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { onClick() }
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+    // ---- Controls ----
+
+    private fun speakAsButton(view: View) {
+        view.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = "android.widget.Button"
             }
         }
     }
 
-    fun round(context: Context, icon: Int, label: String, color: Int = CARD, onClick: () -> Unit) = ImageView(context).apply {
-        setImageResource(icon)
-        contentDescription = label
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val pad = dp(context, 12)
-        setPadding(pad, pad, pad, pad)
-        background = pressable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) })
-        layoutParams = LinearLayout.LayoutParams(dp(context, 48), dp(context, 48))
+    /** Makes a view a button that gives slightly under the finger. */
+    fun <T : View> T.onPress(onClick: () -> Unit): T = apply {
+        isClickable = true
+        isFocusable = true
+        speakAsButton(this)
         setOnClickListener { onClick() }
-    }
-
-    /** The little pearl that stands for the agent. */
-    fun pearl(context: Context, size: Int = 26) = View(context).apply {
-        background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.WHITE, Color.rgb(150, 196, 255), Color.rgb(70, 92, 240)),
-        ).apply { shape = GradientDrawable.OVAL }
-        layoutParams = LinearLayout.LayoutParams(dp(context, size), dp(context, size))
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-}
-
-/** A moving light drawn by the graphics chip. Holds still if the user has turned animations off. */
-@SuppressLint("ViewConstructor")
-class LightView(context: Context, source: String, private val framesPerSecond: Int = 60) : View(context) {
-    private val shader = RuntimeShader(COMMON + source)
-    private val paint = Paint().also { it.shader = shader }
-    private val began = SystemClock.uptimeMillis()
-    private var shown = 0f
-
-    /** 0 to 1: how loud the user is speaking. */
-    @Volatile var level = 0f
-
-    init {
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        shown += (level - shown) * 0.18f
-        val radius = rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: Look.dp(context, 28)
-        shader.setFloatUniform("size", width.toFloat(), height.toFloat())
-        shader.setFloatUniform("time", (SystemClock.uptimeMillis() - began) / 1000f)
-        shader.setFloatUniform("level", shown)
-        shader.setFloatUniform("corner", radius.toFloat())
-        shader.setFloatUniform("unit", resources.displayMetrics.density)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        if (ValueAnimator.areAnimatorsEnabled() && isShown) {
-            if (framesPerSecond >= 60) postInvalidateOnAnimation() else postInvalidateDelayed(1000L / framesPerSecond)
+        fun scale(to: Float, ms: Long) = AnimatorSet().apply {
+            playTogether(ObjectAnimator.ofFloat(null, View.SCALE_X, to), ObjectAnimator.ofFloat(null, View.SCALE_Y, to))
+            duration = ms
+            interpolator = EASE
+        }
+        stateListAnimator = StateListAnimator().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), scale(0.965f, 120))
+            addState(intArrayOf(), scale(1f, 420))
         }
     }
 
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        if (isVisible) invalidate()
+    enum class Kind { SOLID, GLASS, DANGER }
+
+    fun button(context: Context, label: String, kind: Kind = Kind.GLASS, onClick: () -> Unit) =
+        text(context, label, 16f, 600, if (kind == Kind.SOLID) INK else if (kind == Kind.DANGER) DANGER else Color.WHITE).apply {
+            background = if (kind == Kind.SOLID) pressable(rounded(context, Color.WHITE, 26), Color.argb(40, 4, 7, 20)) else pressable(rounded(context, CARD, 26))
+            gravity = Gravity.CENTER
+            minHeight = dp(context, 52)
+            setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 10))
+            onPress(onClick)
+        }
+
+    /** A small button for the top bar and the ends of rows. */
+    fun pill(context: Context, label: CharSequence, solid: Boolean = false, onClick: () -> Unit) =
+        text(context, label, 14.5f, 580, if (solid) INK else Color.WHITE).apply {
+            background = if (solid) pressable(rounded(context, Color.WHITE, 24), Color.argb(40, 4, 7, 20)) else pressable(glass(context, 24))
+            gravity = Gravity.CENTER
+            minHeight = dp(context, 44)
+            setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8))
+            onPress(onClick)
+        }
+
+    fun round(context: Context, icon: Int, label: String, size: Int = 48, onClick: () -> Unit) = ImageView(context).apply {
+        setImageResource(icon)
+        contentDescription = label
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(context, size / 4)
+        setPadding(pad, pad, pad, pad)
+        background = pressable(glass(context, size))
+        layoutParams = LinearLayout.LayoutParams(dp(context, size), dp(context, size))
+        onPress(onClick)
     }
 
-    companion object {
-        private const val COMMON = """
-            uniform float2 size;
-            uniform float time;
-            uniform float level;
-            uniform float corner;
-            uniform float unit;
+    fun toggle(context: Context, title: String, on: Boolean, onChange: (Boolean) -> Unit) = Switch(context).apply {
+        text = title
+        textSize = 16f
+        style(this, 530)
+        setTextColor(Color.WHITE)
+        isChecked = on
+        showText = false
+        minHeight = dp(context, 64)
+        setLineSpacing(0f, 1.15f)
+        setPadding(dp(context, 18), dp(context, 12), dp(context, 16), dp(context, 12))
+        switchPadding = dp(context, 16)
+        fun states(whenOn: Drawable, whenOff: Drawable) = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_checked), whenOn)
+            addState(intArrayOf(), whenOff)
+            setEnterFadeDuration(140)
+            setExitFadeDuration(140)
+        }
+        fun track(color: Int, line: Int) = rounded(context, color, 16, line).apply { setSize(dp(context, 52), dp(context, 32)) }
+        fun thumb(color: Int) = Knob(color, dp(context, 32))
+        trackTintList = null
+        thumbTintList = null
+        trackDrawable = states(track(Color.WHITE, 0), track(Color.argb(30, 200, 220, 255), LINE))
+        thumbDrawable = states(thumb(INK), thumb(Color.argb(200, 214, 226, 255)))
+        switchMinWidth = dp(context, 52)
+        background = pressable(rounded(context, Color.TRANSPARENT, 0))
+        setOnCheckedChangeListener { view, value ->
+            view.performHapticFeedback(if (value) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK)
+            onChange(value)
+        }
+    }
 
-            // A little grain, so wide dark gradients don't show bands.
-            float grain(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453) - 0.5; }
+    /** A circle with space round it. An InsetDrawable would do, but Switch counts its insets twice. */
+    private class Knob(color: Int, private val size: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.color = color }
+        private val solid = paint.alpha
 
-            // Distance inwards from the rounded edge of the screen.
-            float inside(float2 p) {
-                float2 q = abs(p - size * 0.5) - size * 0.5 + corner;
-                return -(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner);
+        override fun getIntrinsicWidth() = size
+        override fun getIntrinsicHeight() = size
+        override fun draw(canvas: Canvas) = canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), size * 0.375f, paint)
+        override fun setAlpha(alpha: Int) { paint.alpha = solid * alpha / 255 }
+        override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    // ---- Layout ----
+
+    fun column(context: Context, fill: LinearLayout.() -> Unit = {}) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; fill() }
+
+    fun LinearLayout.put(view: View, top: Number = 0, width: Int = MATCH_PARENT, height: Int = WRAP_CONTENT, weight: Float = 0f) =
+        addView(view, LinearLayout.LayoutParams(width, height, weight).apply { topMargin = dp(context, top) })
+
+    fun LinearLayout.space() = addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+
+    /** Side padding that keeps text a readable width on the unfolded screen. */
+    fun gutter(context: Context, widest: Int = 600): Int {
+        val spare = context.resources.displayMetrics.widthPixels - dp(context, widest)
+        return maxOf(dp(context, 18), spare / 2)
+    }
+
+    /** A scrolling page with a back button, a big title, and content that fades under the status bar. */
+    fun page(context: Context, title: String, content: LinearLayout, onBack: () -> Unit): View {
+        val back = round(context, R.drawable.ic_back, "Back", onClick = onBack)
+        val whole = column(context) {
+            addView(back)
+            put(headline(context, title), 26)
+            put(content)
+        }
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(whole)
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left + gutter(context), bars.top + dp(context, 8), bars.right + gutter(context), bars.bottom + dp(context, 32))
+                insets
             }
-
-            float3 rim(float2 p) {
-                float2 d = (p - size * 0.5) / size;
-                float a = atan(d.y, d.x) + time * 0.35;
-                float3 warm = float3(1.0, 0.66, 0.36);
-                float3 pink = float3(0.94, 0.42, 0.78);
-                float3 blue = float3(0.24, 0.56, 1.0);
-                float3 lime = float3(0.62, 0.86, 0.36);
-                float3 c = mix(warm, pink, 0.5 + 0.5 * sin(a));
-                c = mix(c, blue, smoothstep(0.15, 1.0, sin(a * 2.0 + 1.3)));
-                return mix(c, lime, 0.65 * smoothstep(0.55, 1.0, sin(a * 1.0 - 2.2)));
+        }
+        // Keeps the clock readable when rows scroll beneath it.
+        val shade = View(context).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(INK, Color.argb(210, 4, 7, 20), Color.TRANSPARENT))
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.layoutParams = view.layoutParams.apply { height = insets.getInsets(WindowInsets.Type.statusBars()).top + dp(context, 14) }
+                insets
             }
-        """
+        }
+        return FrameLayout(context).apply {
+            setBackgroundColor(INK)
+            addView(scroll, MATCH_PARENT, MATCH_PARENT)
+            addView(shade, FrameLayout.LayoutParams(MATCH_PARENT, dp(context, 40), Gravity.TOP))
+        }
+    }
 
-        /** Home: blue daylight falling from the top of the screen into night. */
-        const val HOME = """
-            half4 main(float2 p) {
-                float2 u = p / size;
-                float aspect = size.y / size.x;
-                float2 sun = float2(0.62 + 0.07 * sin(time * 0.21), -0.10 + 0.03 * sin(time * 0.17));
-                float d = length((u - sun) * float2(0.80, 0.52 * aspect));
-                float2 low = float2(1.05, 0.34 + 0.03 * sin(time * 0.13));
-                float e = length((u - low) * float2(1.0, 0.8 * aspect));
-                float3 c = float3(0.012, 0.022, 0.066);
-                c = mix(c, float3(0.02, 0.13, 0.56), smoothstep(0.95, 0.15, d));
-                c = mix(c, float3(0.06, 0.40, 0.86), smoothstep(0.66, 0.05, d));
-                c = mix(c, float3(0.20, 0.66, 0.97), smoothstep(0.42, 0.0, d));
-                c += float3(0.03, 0.05, 0.30) * smoothstep(0.7, 0.0, e);
-                return half4(half3(c + grain(p) * 0.012), 1.0);
-            }
-        """
-
-        /** Listening: light gathers round the edge and a bright core swells with the voice. */
-        const val LISTENING = """
-            float blob(float2 u, float2 at, float2 r) { return exp(-dot((u - at) / r, (u - at) / r)); }
-
-            half4 main(float2 p) {
-                float2 u = p / size;
-                // Each side glows on its own and they blend, which leaves no crease in the corners.
-                float2 side = min(p, size - p) / min(size.x, size.y);
-                float3 c = mix(float3(0.45, 0.40, 0.60), float3(0.015, 0.05, 0.05), smoothstep(0.30, 0.86, u.y));
-                float swell = 1.0 + 0.55 * level + 0.05 * sin(time * 1.7);
-                c = mix(c, float3(0.80, 0.70, 0.46), 0.6 * blob(u, float2(0.5, 0.60), float2(0.50, 0.09)));
-                c = mix(c, float3(1.0), blob(u, float2(0.5, 0.50 + 0.006 * sin(time)), float2(0.27, 0.125) * swell));
-                float2 base = float2(0.5 + 0.03 * sin(time * 0.9), 0.80);
-                c = mix(c, float3(0.42, 0.16, 0.92), blob(u, base, float2(0.36, 0.085) * swell));
-                c = mix(c, float3(0.80, 0.48, 0.98), 0.75 * blob(u, base + float2(0.0, 0.012), float2(0.22, 0.045) * swell));
-                float width = 0.10 + 0.05 * level;
-                float2 near = exp(-side * side / (width * width));
-                float glow = 1.0 - (1.0 - near.x) * (1.0 - near.y);
-                c = mix(c, rim(p), 0.95 * glow);
-                // Keeps white text readable at the top whatever the light is doing.
-                c *= 1.0 - 0.34 * smoothstep(0.42, 0.10, u.y) * (1.0 - glow);
-                return half4(half3(c + grain(p) * 0.014), 1.0);
-            }
-        """
-
-        /** Working in another app: only the rim, so the app stays visible. */
-        const val RIM = """
-            half4 main(float2 p) {
-                float edge = max(inside(p), 0.0) / unit;
-                float breathe = 0.80 + 0.20 * sin(time * 2.2);
-                float a = breathe * (0.85 * exp(-edge / 5.0) + 0.40 * exp(-edge / 17.0));
-                if (inside(p) < 0.0) a = breathe;
-                a = clamp(a, 0.0, 1.0);
-                return half4(half3(rim(p) * a), a);
-            }
-        """
+    /** Rises into place. [order] staggers a group. */
+    fun arrive(view: View, order: Int = 0) {
+        view.alpha = 0f
+        view.translationY = dp(view.context, 18).toFloat()
+        view.animate().alpha(1f).translationY(0f).setStartDelay(40L + order * 55L).setDuration(620).setInterpolator(EASE).start()
     }
 }

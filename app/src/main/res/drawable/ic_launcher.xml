@@ -1,5 +1,5 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background><shape><gradient android:angle="270" android:startColor="#36A6F6" android:centerColor="#1252CE" android:endColor="#070C2C" /></shape></background>
+    <background><shape><gradient android:type="radial" android:centerX="0.62" android:centerY="0.12" android:gradientRadius="86%p" android:startColor="#3CB0FF" android:centerColor="#1250D6" android:endColor="#050920" /></shape></background>
     <foreground android:drawable="@drawable/ic_hand" />
     <monochrome android:drawable="@drawable/ic_hand" />
 </adaptive-icon>

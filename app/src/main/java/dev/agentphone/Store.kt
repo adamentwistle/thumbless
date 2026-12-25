@@ -17,7 +17,7 @@ class Store(context: Context) {
     private val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
 
     var model: String
-        get() = prefs.getString("model", null)?.takeIf { saved -> models().any { it.first == saved } } ?: MODELS.first().first
+        get() = prefs.getString("model", null)?.takeIf { saved -> models().any { it.id == saved } } ?: MODELS.first().id
         set(value) = prefs.edit().putString("model", value).apply()
 
     fun models() = if (server == null) MODELS else MODELS + PROXY_MODELS
@@ -121,12 +121,7 @@ class Store(context: Context) {
         prefs.edit().putString("lessons", allLessons().put(pkg, JSONArray(kept)).toString()).apply()
     }
 
-    fun lessonsText(): String {
-        val all = allLessons()
-        return all.keys().asSequence().joinToString("\n\n") { pkg ->
-            pkg + "\n" + lessons(pkg).joinToString("\n") { "• $it" }
-        }
-    }
+    fun lessonApps(): List<String> = allLessons().keys().asSequence().toList()
 
     fun clearLessons() = prefs.edit().remove("lessons").apply()
 
@@ -141,22 +136,34 @@ class Store(context: Context) {
         prefs.edit().putString("routes", JSONArray(kept.map { it.toJson() }).toString()).apply()
     }
 
+    fun removeRoute(name: String) =
+        prefs.edit().putString("routes", JSONArray(routes().filter { it.name != name }.map { it.toJson() }).toString()).apply()
+
     fun clearRoutes() = prefs.edit().remove("routes").apply()
+
+    /** Whether the setup screen has opened by itself once already. */
+    var welcomed: Boolean
+        get() = prefs.getBoolean("welcomed", false)
+        set(value) = prefs.edit().putBoolean("welcomed", value).apply()
+
+    fun modelName() = models().firstOrNull { it.id == model }?.name ?: model
+
+    class Model(val id: String, val name: String, val about: String, val openAi: Boolean = false)
 
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
         val MODELS = listOf(
-            "claude-sonnet-5-6" to "Sonnet 5.6 (recommended)",
-            "claude-opus-5-6" to "Opus 5.6 (most capable)",
-            "claude-haiku-5-5" to "Haiku 5.5 (cheapest, slower on long jobs)",
+            Model("claude-sonnet-5-6", "Sonnet 5.6", "Recommended. Quickest and most reliable in testing"),
+            Model("claude-opus-5-6", "Opus 5.6", "Most capable, for unusual jobs"),
+            Model("claude-haiku-5-5", "Haiku 5.5", "Cheapest, slower on long jobs"),
         )
 
         /** Only offered with a proxy, because Anthropic's own service doesn't have them. */
         val PROXY_MODELS = listOf(
-            "gpt-6.3-astra" to "GPT-6.3 Astra (OpenAI)",
-            "gpt-6.2-sol" to "GPT-6.2 Sol (OpenAI)",
-            "gpt-6.1-terra" to "GPT-6.1 Terra (OpenAI)",
-            "gpt-6-luna" to "GPT-6 Luna (OpenAI)",
+            Model("gpt-6.3-astra", "GPT-6.3 Astra", "Careful, but the slowest to answer", true),
+            Model("gpt-6.2-sol", "GPT-6.2 Sol", "In between", true),
+            Model("gpt-6.1-terra", "GPT-6.1 Terra", "In between", true),
+            Model("gpt-6-luna", "GPT-6 Luna", "The quickest of the four", true),
         )
     }
 }

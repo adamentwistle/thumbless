@@ -61,11 +61,27 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         log = emptyList()
     }
 
-    class Exchange(val command: String, val answer: String?)
+    /** One command: what it did, step by step, and how it ended. [answer] is null while it is going. */
+    class Exchange(val command: String, val answer: String?, val steps: List<String> = emptyList(), val seconds: Long = 0) {
+        val summary get() = listOfNotNull(
+            when (steps.size) { 0 -> null; 1 -> "1 step"; else -> "${steps.size} steps" },
+            if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s",
+        ).joinToString("  ·  ")
+    }
 
     /** What has been said since the last fresh start, for the home screen. Memory only. */
     @Volatile var log = emptyList<Exchange>()
-        private set
+        private set(value) { field = value; onLog?.invoke() }
+
+    /** Told whenever [log] changes, on whichever thread changed it. */
+    @Volatile var onLog: (() -> Unit)? = null
+
+    /** Says what is happening now, on the card and on the home screen. */
+    private fun show(step: String) {
+        phone.overlay.progress(step)
+        val now = log.lastOrNull()?.takeIf { it.answer == null } ?: return
+        if (step != "Starting" && now.steps.lastOrNull() != step) log = log.dropLast(1) + Exchange(now.command, null, now.steps + step)
+    }
 
     @Synchronized
     fun startIfIdle(command: String): Boolean {
@@ -87,9 +103,11 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         log = (log + Exchange(command, null)).takeLast(20)
         val done = CompletableFuture<String>()
         answer = done
-        phone.overlay.progress("Starting…")
+        show("Starting")
         running = thread.submit {
             stopped = false
+            val began = SystemClock.elapsedRealtime()
+            waited = 0
             val answer = try {
                 run(command)
             } catch (e: InterruptedException) {
@@ -103,8 +121,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             Thread.interrupted() // Clear the flag so this thread can run the next command.
             if (answer == "Stopped.") history.clear()
             lastUsedAt = SystemClock.elapsedRealtime()
-            log = log.map { if (it.answer == null) Exchange(it.command, answer) else it }
-            phone.overlay.result(answer)
+            log = log.map { if (it.answer == null) Exchange(it.command, answer, it.steps, (SystemClock.elapsedRealtime() - began - waited + 500) / 1000) else it }
+            phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty())
             done.complete(answer)
             learnRoute()
         }
@@ -122,6 +140,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var actions = 0
     private var routeWorked = false
     private var refusedByUser = false
+
+    /** Time spent on questions to the user, which shouldn't count as the agent being slow. */
+    private var waited = 0L
 
     private fun connect(key: String) = AnthropicOkHttpClient.builder().apiKey(key)
         .timeout(Duration.ofSeconds(60)) // Better to try again than leave the user waiting.
@@ -282,7 +303,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         try {
             val input = input(call)
             if (call.name() == "look") {
-                phone.overlay.progress("Looking at the screen")
+                show("Looking at the screen")
                 val shot = phone.screenshot()
                 val image = BetaImageBlockParam.builder().source(
                     BetaBase64ImageSource.builder()
@@ -312,6 +333,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         }
     }
 
+    private fun tapping(target: PhoneService.Element) =
+        "Tapping " + target.label.removePrefix("hint: ").substringBefore(" | ").take(40).trim().ifEmpty { "a button" }
+
     private class Input(private val map: Map<*, *>) {
         fun text(name: String) = map[name] as? String ?: throw ToolError("Missing text input: $name")
         fun number(name: String) = (map[name] as? Number)?.toInt() ?: throw ToolError("Missing number input: $name")
@@ -330,38 +354,38 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         }
         when (tool) {
             "open_app" -> {
-                phone.overlay.progress("Opening ${input.text("name")}")
+                show("Opening ${input.text("name")}")
                 phone.openApp(input.text("name"))
             }
             "open_url" -> {
-                phone.overlay.progress("Opening ${input.text("url")}")
+                show("Opening ${input.text("url")}")
                 phone.openUrl(input.text("url"))
             }
             "tap", "long_press" -> {
                 val target = approve(phone.element(input.number("element")), input.flag("commits"))!!
-                phone.overlay.progress("Tapping ${target.label.substringBefore(" | ").take(40).ifEmpty { "a button" }}")
+                show(tapping(target))
                 phone.tap(target, long = tool == "long_press")
             }
             "tap_at" -> {
                 approve(phone.elementAt(input.number("x"), input.number("y")), input.flag("commits"))
-                phone.overlay.progress("Tapping the screen")
+                show("Tapping the screen")
                 phone.tapAt(input.number("x"), input.number("y"))
             }
             "type_text" -> {
                 val target = phone.element(input.number("element"))
-                phone.overlay.progress("Typing")
+                show("Typing")
                 phone.type(target, input.text("text"))
             }
             "paste" -> {
                 val target = phone.element(input.number("element"))
-                phone.overlay.progress("Pasting")
+                show("Pasting")
                 phone.paste(target)
             }
             "press_enter" -> {
                 phone.enter(approve(phone.element(input.number("element")), input.flag("commits"))!!)
             }
             "scroll" -> {
-                phone.overlay.progress("Scrolling")
+                show("Scrolling")
                 phone.scroll(if (input.has("element")) phone.element(input.number("element")) else null, input.text("direction"))
             }
             "press" -> phone.press(input.text("button"))
@@ -405,11 +429,16 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 if (step.action == "tap" && step.target.isNotEmpty() && Targets.clean(target!!.label) != Targets.clean(step.target)) {
                     partly += "“${step.target}” matched “${target.label.substringBefore(" | ").take(40)}”"
                 }
-                phone.overlay.progress(
+                show(
                     when (step.action) {
                         "open_app", "open_url" -> "Opening ${step.value}"
+                        "tap", "long_press" -> tapping(target!!)
                         "type" -> "Typing"
-                        else -> "Doing $number"
+                        "paste" -> "Pasting"
+                        "enter" -> "Pressing enter"
+                        "scroll" -> "Scrolling"
+                        "press" -> if (step.value == "back" || step.value.isEmpty()) "Going back" else "Opening ${step.value}"
+                        else -> "Waiting for the page"
                     },
                 )
                 when (step.action) {
@@ -446,7 +475,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         if (!commits && !Safety.isRisky(label, target?.node?.viewIdResourceName)) return target
         val typed = phone.typedText()
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
-        if (!phone.overlay.confirm("OK to press “$name”?" + if (typed.isEmpty()) "" else "\n\n“${typed.take(500)}”")) {
+        val asked = SystemClock.elapsedRealtime()
+        val yes = phone.overlay.confirm("OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (name.length <= 14) "Press $name" else "Yes, press it")
+        waited += SystemClock.elapsedRealtime() - asked
+        if (!yes) {
             refusedByUser = true
             throw ToolError("The user said no. Stop here and ask what they would like instead.")
         }

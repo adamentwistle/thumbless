@@ -19,6 +19,9 @@ import java.util.Locale
 interface Listener {
     fun start()
     fun stop()
+
+    /** The user says they are done talking, so don't wait for a silence. */
+    fun finish()
 }
 
 /**
@@ -53,6 +56,11 @@ class Dictation(private val context: Context, private val store: Store, private 
         attempts = emptyList()
         recognizer?.destroy()
         recognizer = null
+    }
+
+    override fun finish() {
+        giveUpAt = 0
+        recognizer?.stopListening()
     }
 
     private fun findAttempts(): List<Attempt> {

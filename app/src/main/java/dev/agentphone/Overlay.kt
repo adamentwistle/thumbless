@@ -1,62 +1,79 @@
 package dev.agentphone
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.agentphone.Look.put
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-/** The small card on top of other apps: shows progress, the Stop button, and yes/no questions. */
+/**
+ * What the user sees on top of other apps: a slim bar while it works, a card with the answer, yes/no
+ * questions, light round the edge of the screen, and a ripple wherever it touches.
+ */
 class Overlay(private val service: PhoneService) {
     private val main = Handler(Looper.getMainLooper())
     private val windows = service.getSystemService(WindowManager::class.java)
     private var card: View? = null
     private var status: TextView? = null
-    private var rim: View? = null
+    private var rim: FrameLayout? = null
+
+    /** Cards on their way out, which must still get out of the way of a touch or a picture. */
+    private val leaving = mutableSetOf<View>()
     private var showingResult = false
     private val store = Store(service)
     private val speaker = Speaker(service, store)
 
+    private fun dp(value: Number) = Look.dp(service, value)
+
     fun progress(text: String) = main.post {
         showRim()
-        status?.let { it.text = text } ?: show(text, listOf("Stop" to { service.agent.stop() }))
+        val label = status
+        if (label == null) showBar(text) else if (label.text.toString() != text) change(label, text)
     }
 
-    fun result(text: String) {
+    fun result(text: String, summary: String = "") {
         main.post {
             hideRim()
-            show(text, listOf("Reply" to { hide(); openMic() }, "Close" to { hide() }))
-            showingResult = true
-            status = null // The next task must build its own card with a Stop button.
+            showResult(text, summary)
         }
         speak(text)
     }
 
     /** Blocks the agent's thread until the user answers. Stopping the agent interrupts the wait. */
-    fun confirm(question: String): Boolean = ask(question, "Yes, do it", null) == true
+    fun confirm(title: String, detail: String, yes: String): Boolean = ask(title, if (detail.isEmpty()) "" else "“$detail”", yes, null) == true
 
     /** The question on screen now, if any. */
     @Volatile var question: String? = null
         private set
 
     /** Null means nobody answered within [seconds]. */
-    fun ask(text: String, yes: String, seconds: Long?): Boolean? {
+    fun ask(title: String, detail: String, yes: String, seconds: Long?): Boolean? {
         val answer = CompletableFuture<Boolean>()
-        question = text
-        main.post {
-            show(text, listOf("Don't" to { answer.complete(false) }, yes to { answer.complete(true) }), Gravity.CENTER)
-            status = null
-        }
-        speak(text)
+        val whole = if (detail.isEmpty()) title else "$title\n\n$detail"
+        question = whole
+        main.post { showQuestion(title, detail, yes) { answer.complete(it) } }
+        speak(whole)
         try {
             return if (seconds == null) answer.get() else answer.get(seconds, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
@@ -67,16 +84,56 @@ class Overlay(private val service: PhoneService) {
         }
     }
 
-    /** Runs [work] on the calling (agent) thread with the card out of the way. */
+    /** Runs [work] on the calling (agent) thread with everything of ours out of the way. */
     fun <T> whileHidden(work: () -> T): T {
         val hidden = CompletableFuture<Unit>()
-        main.post { card?.visibility = View.GONE; rim?.visibility = View.GONE; hidden.complete(Unit) }
+        main.post {
+            leaving.toList().forEach(::remove)
+            card?.visibility = View.GONE
+            rim?.visibility = View.GONE
+            hidden.complete(Unit)
+        }
         hidden.get()
         Thread.sleep(120) // Give the screen a few frames to redraw without the card.
         try {
             return work()
         } finally {
             main.post { card?.visibility = View.VISIBLE; rim?.visibility = View.VISIBLE }
+        }
+    }
+
+    /** Shows where it just touched, so the user can follow along. Drawn on the rim's window, which touches pass through. */
+    fun touched(x: Float, y: Float) = main.post {
+        val home = rim ?: return@post
+        if (!ValueAnimator.areAnimatorsEnabled()) return@post
+        val size = dp(112)
+        val ripple = Ripple(service)
+        home.addView(ripple, FrameLayout.LayoutParams(size, size).apply { leftMargin = (x - size / 2).toInt(); topMargin = (y - size / 2).toInt() })
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 620
+            interpolator = Look.EASE
+            addUpdateListener {
+                ripple.progress = it.animatedValue as Float
+                if (it.animatedFraction >= 1f) home.post { home.removeView(ripple) }
+            }
+            start()
+        }
+    }
+
+    private class Ripple(context: Context) : View(context) {
+        var progress = 0f
+            set(value) { field = value; invalidate() }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(64, 132, 255) }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.SKY }
+
+        override fun onDraw(canvas: Canvas) {
+            val centre = width / 2f
+            val fade = 1f - progress
+            dot.alpha = (150 * fade).toInt()
+            canvas.drawCircle(centre, centre, centre * (0.18f + 0.34f * progress), dot)
+            ring.alpha = (235 * fade).toInt()
+            ring.strokeWidth = centre * 0.075f * fade + 1f
+            canvas.drawCircle(centre, centre, centre * (0.22f + 0.70f * progress), ring)
         }
     }
 
@@ -91,80 +148,177 @@ class Overlay(private val service: PhoneService) {
 
     fun hide() {
         showingResult = false
-        card?.let { windows.removeView(it) }
+        val old = card ?: return
         card = null
         status = null
+        leaving += old
+        // Whatever is underneath gets touches again at once, not when the card has finished fading.
+        val params = old.layoutParams as WindowManager.LayoutParams
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+        windows.updateViewLayout(old, params)
+        val body = (old as FrameLayout).getChildAt(0)
+        body.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setStartDelay(0).setDuration(150).withEndAction { remove(old) }.start()
+    }
+
+    private fun remove(view: View) {
+        if (leaving.remove(view)) windows.removeViewImmediate(view)
     }
 
     fun destroy() {
         speaker.close()
-        main.post { hide(); hideRim() }
+        main.post {
+            hide()
+            leaving.toList().forEach(::remove)
+            hideRim()
+        }
     }
 
     private fun openMic() = service.startActivity(
         Intent(service, MainActivity::class.java).setAction(MainActivity.ACTION_LISTEN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 
-    private fun show(text: String, buttons: List<Pair<String, () -> Unit>>, vertical: Int = Gravity.TOP) {
-        hide()
-        val pad = Look.dp(service, 16)
-        val label = Look.text(service, text, 16f, 500).apply {
-            maxLines = 12
-            setLineSpacing(0f, 1.18f)
+    // ---- The three cards ----
+
+    private fun showBar(text: String) {
+        val label = Look.text(service, text, 15.5f, 540).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val bar = LinearLayout(service).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = surface(32)
+            setPadding(dp(16), dp(8), dp(8), dp(8))
+            addView(Mark(service, 28).apply { mood = Mark.Mood.WORKING })
+            addView(label, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(12); rightMargin = dp(12) })
+            addView(guarded(Look.round(service, R.drawable.ic_stop, "Stop", 46) { service.agent.stop() }))
         }
-        val row = LinearLayout(service).apply { gravity = Gravity.END }
-        buttons.forEachIndexed { index, (name, onClick) ->
-            // The button that does something is the solid one, and always last.
-            val main = vertical == Gravity.CENTER && index == buttons.lastIndex
-            val shape = Look.rounded(service, if (main) Look.BLUE else Look.CARD, 22)
-            row.addView(
-                // Ignore taps made while another app's window covers the button.
-                Look.pill(service, name, shape, onClick).apply { filterTouchesWhenObscured = true },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { leftMargin = Look.dp(service, 8) },
-            )
-        }
-        val view = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, Look.dp(service, 12))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(16, 52, 120), Color.rgb(8, 18, 50), Color.rgb(5, 9, 26)),
-            ).apply { cornerRadius = Look.dp(service, 26).toFloat(); setStroke(Look.dp(service, 1), Look.LINE) }
+        show(bar, 380)
+        status = label
+    }
+
+    private fun showResult(text: String, summary: String) {
+        val body = Look.column(service) {
+            background = surface(28)
+            setPadding(dp(20), dp(20), dp(12), dp(12))
             addView(
                 LinearLayout(service).apply {
-                    addView(Look.pearl(service, 20))
-                    addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Look.dp(service, 12) })
+                    addView(Mark(service, 24))
+                    addView(
+                        Look.text(service, text, 16.5f, 480).apply { maxLines = 12; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.2f) },
+                        LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(12); rightMargin = dp(8); topMargin = dp(1) },
+                    )
                 },
             )
-            addView(
-                row,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = Look.dp(service, 14) },
+            put(
+                LinearLayout(service).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(Look.text(service, summary, 13f, 480, Look.MUTED).apply { fontFeatureSettings = "tnum" }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(guarded(Look.pill(service, "Close") { hide() }))
+                    addView(
+                        guarded(Look.pill(service, "Reply", solid = true) { hide(); openMic() }),
+                        LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(8) },
+                    )
+                },
+                16,
             )
         }
-        val width = minOf(service.resources.displayMetrics.widthPixels - 2 * pad, Look.dp(service, 440))
+        flickAway(body)
+        show(body, 440)
+        showingResult = true
+        body.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    private fun showQuestion(title: String, detail: String, yes: String, answer: (Boolean) -> Unit) {
+        val body = Look.column(service) {
+            background = surface(32)
+            setPadding(dp(22), dp(24), dp(22), dp(20))
+            addView(Mark(service, 32).apply { translationX = -dp(6).toFloat() }) // Lines the hand up with the text.
+            put(Look.headline(service, title, 23f), 18)
+            if (detail.isNotEmpty()) {
+                put(
+                    Look.text(service, detail, 16f, 460).apply {
+                        setLineSpacing(0f, 1.24f)
+                        maxLines = 18
+                        ellipsize = TextUtils.TruncateAt.END
+                        background = Look.rounded(service, Look.CARD, 18)
+                        setPadding(dp(16), dp(14), dp(16), dp(14))
+                    },
+                    16,
+                )
+            }
+            put(
+                LinearLayout(service).apply {
+                    // The button that does something is the solid one, and always last.
+                    addView(guarded(Look.button(service, "Don't") { answer(false) }), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+                    addView(guarded(Look.button(service, yes, Look.Kind.SOLID) { answer(true) }), LinearLayout.LayoutParams(0, MATCH_PARENT, 1.35f).apply { leftMargin = dp(10) })
+                },
+                20,
+            )
+        }
+        // Questions go in the middle, so the chat's name and the message stay readable.
+        show(body, 440, Gravity.CENTER, dim = 0.35f)
+        body.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** Ignores taps made while another app's window covers the button. */
+    private fun guarded(view: View) = view.apply { filterTouchesWhenObscured = true }
+
+    private fun surface(radius: Int) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(22, 30, 58), Color.rgb(10, 14, 32)),
+    ).apply { cornerRadius = dp(radius).toFloat(); setStroke(dp(1), Color.argb(44, 200, 220, 255)) }
+
+    private fun show(body: View, widest: Int, vertical: Int = Gravity.TOP, dim: Float = 0f) {
+        hide()
+        val width = minOf(service.resources.displayMetrics.widthPixels - dp(24), dp(widest))
+        val holder = FrameLayout(service).apply { addView(body, MATCH_PARENT, WRAP_CONTENT) }
         val params = WindowManager.LayoutParams(
-            width, WindowManager.LayoutParams.WRAP_CONTENT,
+            width, WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                if (dim > 0) WindowManager.LayoutParams.FLAG_DIM_BEHIND else 0,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // Questions go in the middle, so the chat's name and the message stay readable.
+            dimAmount = dim
             gravity = vertical or Gravity.CENTER_HORIZONTAL
-            if (vertical == Gravity.TOP) y = Look.dp(service, 40)
+            if (vertical == Gravity.TOP) y = dp(12)
         }
-        windows.addView(view, params)
-        card = view
-        status = label
+        windows.addView(holder, params)
+        card = holder
+        body.alpha = 0f
+        body.scaleX = 0.92f
+        body.scaleY = 0.92f
+        body.pivotY = 0f
+        body.pivotX = width / 2f
+        body.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(460).setInterpolator(Look.EASE).start()
+    }
+
+    /** The new words rise in. There is no fade out first, so the bar is never empty. */
+    private fun change(label: TextView, text: String) {
+        label.animate().cancel()
+        label.text = text
+        label.alpha = 0.25f
+        label.translationY = dp(8).toFloat()
+        label.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(Look.EASE).start()
+    }
+
+    @SuppressLint("ClickableViewAccessibility") // The Close button does the same.
+    private fun flickAway(body: View) {
+        var from = 0f
+        body.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> from = event.rawY
+                MotionEvent.ACTION_MOVE -> body.translationY = minOf(0f, event.rawY - from)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    if (body.translationY < -dp(36)) dismissResult() else body.animate().translationY(0f).setDuration(320).setInterpolator(Look.EASE).start()
+            }
+            true
+        }
     }
 
     /** Light round the edge of the screen for as long as the agent is in control. Touches pass through it. */
     private fun showRim() {
         if (rim != null) return
-        val view = LightView(service, LightView.RIM, 30)
+        val view = FrameLayout(service).apply { addView(LightView(service, LightView.RIM, 30), MATCH_PARENT, MATCH_PARENT) }
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            MATCH_PARENT, MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -175,6 +329,8 @@ class Overlay(private val service: PhoneService) {
         }
         windows.addView(view, params)
         rim = view
+        view.alpha = 0f
+        view.animate().alpha(1f).setDuration(500).start()
     }
 
     private fun hideRim() {

@@ -18,12 +18,20 @@ The app is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Set up on the phone
 
-1. Install the APK.
-2. In the app, tap **Turn on phone control** and switch on Thumbless. If Android says the setting is
-   restricted, go to Settings > Apps > Thumbless, open the menu, and choose **Allow restricted settings**.
-3. Tap **Connect to Claude**. Give a Claude-compatible proxy's Tailscale address and key, or leave the
-   server empty and use an Anthropic API key. Plain `http://` only works for `*.ts.net` names.
-4. Optional: add the Thumbless tile to Quick Settings, to talk to it from any app.
+1. Install the APK and open it. The setup screen has four steps, one for each finger of the hand.
+2. **Phone control**: switch on Thumbless. If Android says the setting is restricted, go to Settings > Apps > Thumbless,
+   open the menu, and choose **Allow restricted settings**.
+3. **AI connection**: give a Claude-compatible proxy's Tailscale address and key, or leave the server empty and use an
+   Anthropic API key. It checks the key before saving. Plain `http://` only works for `*.ts.net` names.
+4. **Microphone** and **Contacts** are optional.
+5. Also optional: add the Thumbless tile to Quick Settings, to talk to it from any app.
+
+## Design
+
+The four-fingered hand (`Mark.kt`) is the app's one moving part: its fingers rise with your voice, drum while it works,
+and light up during setup. It only takes on colour while the agent is working. `Look.kt` has the type, controls and
+motion, `Light.kt` the backgrounds (the home sky follows the time of day), `Sheet.kt` the panels, and `Overlay.kt` what
+appears over other apps, including a ripple wherever it taps. Everything holds still if animations are off in Android.
 
 ## Models
 
@@ -47,7 +55,7 @@ runs. It led to contact checking (below), which made every model tested ask. Son
 
 After a command works, the app asks Claude for the shortest route and saves it on the phone, with blanks for names
 and text. Next time it runs that route in one go. Routes always stop before a press that sends, pays or deletes.
-They are listed under Settings > What it has learned.
+They are listed, step by step, under Settings > What it knows.
 
 ## Speech
 

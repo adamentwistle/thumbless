@@ -1,7 +1,6 @@
 package dev.agentphone
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -10,46 +9,31 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
-import android.widget.EditText
-import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
-import android.widget.Toast
+import dev.agentphone.Look.onPress
+import dev.agentphone.Look.put
 
 /** Permissions, the connection to Claude, and what the agent may do without asking. */
 class SettingsActivity : Activity() {
     private lateinit var store: Store
     private lateinit var column: LinearLayout
+    private lateinit var connect: Connect
     private var speaker: Speaker? = null
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         store = Store(this)
+        connect = Connect(this, store, ::refresh)
         window.setDecorFitsSystemWindows(false)
-        column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(column)
-            setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                val spare = maxOf(0, resources.displayMetrics.widthPixels - dp(620)) / 2
-                view.setPadding(bars.left + dp(16) + spare, bars.top + dp(8), bars.right + dp(16) + spare, bars.bottom + dp(24))
-                insets
-            }
-        }
-        setContentView(
-            FrameLayout(this).apply {
-                setBackgroundColor(Look.INK)
-                addView(scroll, MATCH_PARENT, MATCH_PARENT)
-            },
-        )
+        column = Look.column(this)
+        setContentView(Look.page(this, "Settings", column, ::finish))
+        refresh()
+        for (i in 0 until column.childCount) Look.arrive(column.getChildAt(i), i / 2)
     }
 
     override fun onResume() {
@@ -63,29 +47,34 @@ class SettingsActivity : Activity() {
 
     private fun refresh() {
         column.removeAllViews()
-        column.addView(Look.round(this, R.drawable.ic_back, "Back") { finish() })
-        column.addView(Look.headline(this, "Settings").apply { setPadding(0, dp(24), 0, 0) })
-
         val control = PhoneService.instance != null
         val connected = store.apiKey != null
+        val contacts = People.allowed(this)
         val apps = store.messageApps.size
-        group("Needed to work") {
-            row("Phone control", if (control) "On" else "Turn on so it can tap and type for you", needed = !control) { showServiceHelp() }
-            row("AI connection", if (connected) store.server ?: "Anthropic" else "Add a connection", needed = !connected) { askForKey() }
+        val ownSpeech = SpeechPack.ready(this)
+        group("Essentials") {
+            row("Phone control", if (control) "On" else "Lets it tap and type for you", needed = !control) { connect.phoneControl() }
+            row("AI connection", if (connected) store.server?.substringAfter("://") ?: "Anthropic" else "The model that works out each step", needed = !connected) { connect.connection() }
+            row("Model", store.modelName()) { connect.model() }
         }
-        group("How it behaves") {
-            row("Model", store.models().firstOrNull { it.first == store.model }?.second ?: store.model) { chooseModel() }
-            toggle("Ask before sending, paying or deleting", store.askFirst) { store.askFirst = it }
+        group("Safety") {
+            toggle("Ask before it sends, pays or deletes", store.askFirst) { store.askFirst = it }
             row(
-                "Know who I mean", if (People.allowed(this@SettingsActivity)) "On. Checks your contacts for people with the same name" else "Let it check your contacts, so it asks which Sam",
-                needed = !People.allowed(this@SettingsActivity),
-            ) { askForContacts() }
+                "Know who I mean", if (contacts) "On. It asks when two people share a name" else "Checks your contacts, so it can ask which Sam",
+                needed = !contacts,
+            ) { connect.contacts() }
+        }
+        group("Voice") {
             toggle("Read answers aloud", store.speak) { store.speak = it }
-            row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed)) { chooseVoice() }
+            row("Voice", (if (store.voice.isEmpty()) "Most natural available" else voiceName(store.voice)) + ", " + speedName(store.voiceSpeed).lowercase()) { chooseVoice() }
             row("Better speech, on this phone", speechPackState()) { setUpSpeechPack() }
-            if (store.speechProblem.isNotEmpty() && !(SpeechPack.ready(this@SettingsActivity) && store.ownDictation)) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
+            if (store.speechProblem.isNotEmpty() && !(ownSpeech && store.ownDictation)) row("Dictation isn't working", store.speechProblem) { openVoiceInput() }
+        }
+        group("Memory") {
             val known = store.routes().size
-            row("What it has learned", if (known == 0) "Nothing yet" else if (known == 1) "1 thing it can do faster" else "$known things it can do faster") { showLessons() }
+            row("What it knows", if (known == 0) "Nothing yet. It learns as you use it" else if (known == 1) "1 thing it can do faster" else "$known things it can do faster") {
+                startActivity(Intent(this@SettingsActivity, KnownActivity::class.java))
+            }
         }
         group("Messages and computer") {
             row(
@@ -99,20 +88,31 @@ class SettingsActivity : Activity() {
             ) { setUpMessages() }
             row("Use from my computer", if (store.deskOn) "On" else "Off") { setUpDesk() }
         }
+        column.put(
+            Look.column(this) {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(Mark(context, 30).apply { alpha = 0.55f })
+                put(
+                    Look.text(context, "Thumbless " + packageManager.getPackageInfo(packageName, 0).versionName, 13f, 480, Look.MUTED)
+                        .apply { gravity = Gravity.CENTER_HORIZONTAL },
+                    10,
+                )
+            },
+            40,
+        )
     }
 
     // ---- Rows ----
 
     private fun group(title: String, fill: LinearLayout.() -> Unit) {
-        column.addView(Look.text(this, title, 14f, 550, Look.MUTED).apply { setPadding(dp(4), dp(30), 0, dp(10)) })
-        column.addView(
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = Look.rounded(context, Look.CARD, 22, Look.LINE)
+        column.put(Look.text(this, title, 14f, 550, Look.MUTED).apply { setPadding(dp(4), 0, 0, 0); isAccessibilityHeading = true }, 32)
+        column.put(
+            Look.column(this) {
+                background = Look.glass(context, 26)
                 clipToOutline = true
                 fill()
             },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            12,
         )
     }
 
@@ -120,7 +120,7 @@ class SettingsActivity : Activity() {
         if (childCount > 0) {
             addView(
                 View(context).apply { setBackgroundColor(Look.LINE) },
-                LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { leftMargin = dp(16); rightMargin = dp(16) },
+                LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { leftMargin = dp(18); rightMargin = dp(18) },
             )
         }
     }
@@ -130,29 +130,30 @@ class SettingsActivity : Activity() {
         addView(
             LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(68)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                minimumHeight = dp(70)
+                setPadding(dp(18), dp(13), dp(14), dp(13))
                 background = Look.pressable(Look.rounded(context, Color.TRANSPARENT, 0))
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$title: $detail"
                 setOnClickListener { onClick() }
                 addView(
-                    LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(Look.text(context, title, 16f, 550))
-                        addView(Look.text(context, detail, 14f, color = Look.MUTED).apply { setPadding(0, dp(5), 0, 0) })
+                    Look.column(context) {
+                        addView(Look.text(context, title, 16.5f, 550))
+                        put(Look.text(context, detail, 14f, 430, Look.MUTED).apply { setLineSpacing(0f, 1.15f) }, 5)
                     },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
                 )
                 if (needed) {
                     addView(
-                        Look.text(context, "Set up", 14f, 600).apply {
-                            background = Look.attention(context)
-                            setPadding(dp(14), dp(8), dp(14), dp(8))
+                        Look.text(context, "Set up", 14f, 600, Look.INK).apply {
+                            background = Look.rounded(context, Color.WHITE, 18)
+                            setPadding(dp(14), dp(9), dp(14), dp(9))
                         },
                         LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(12) },
                     )
+                } else {
+                    addView(ImageView(context).apply { setImageResource(R.drawable.ic_next); alpha = 0.4f }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(12) })
                 }
             },
         )
@@ -160,102 +161,89 @@ class SettingsActivity : Activity() {
 
     private fun LinearLayout.toggle(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
         divide()
-        addView(
-            Switch(context).apply {
-                text = title
-                textSize = 16f
-                Look.style(this, 550)
-                setTextColor(Color.WHITE)
-                isChecked = on
-                minHeight = dp(64)
-                setPadding(dp(16), 0, dp(16), 0)
-                setOnCheckedChangeListener { _, value -> onChange(value) }
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
+        addView(Look.toggle(context, title, on, onChange), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    // ---- Dialogs ----
-    private fun showServiceHelp() {
-        AlertDialog.Builder(this)
-            .setTitle("Phone control")
-            .setMessage(
-                "On the next screen, open Thumbless (it may be under Installed or Downloaded apps) and switch it on.\n\n" +
-                    "While a command is running, what is on your screen is sent to the AI model you picked so it can choose the next step. Nothing is sent at other times.\n\n" +
-                    "If Android says the setting is restricted: open Settings > Apps > Thumbless, use the menu at the top right, choose Allow restricted settings, then come back here.",
-            )
-            .setPositiveButton("Open settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            .setNegativeButton("Not now", null)
-            .show()
-    }
+    // ---- Messages and computer ----
 
     private fun setUpMessages() {
         if (MessageListener.instance == null) {
-            AlertDialog.Builder(this)
-                .setTitle("Messages and reply alerts")
-                .setMessage(
-                    "This lets Thumbless tell you when someone replies, and lets your computer read and answer messages.\n\n" +
-                        "Android gives access to all notifications at once, but Thumbless ignores every app except the ones you pick next. " +
-                        "Messages are kept in memory only.",
+            Sheet(
+                this, "Messages and reply alerts",
+                "Thumbless can tell you when someone replies, and let your computer read and answer messages.\n\n" +
+                    "Android gives access to all notifications at once, but Thumbless ignores every app except the ones you pick next. Messages are kept in memory only.",
+            ).button("Open Android settings", Look.Kind.SOLID) {
+                startActivity(
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        ComponentName(this, MessageListener::class.java).flattenToString(),
+                    ),
                 )
-                .setPositiveButton("Open settings") { _, _ ->
-                    startActivity(
-                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
-                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                            ComponentName(this, MessageListener::class.java).flattenToString(),
-                        ),
-                    )
-                }
-                .setNegativeButton("Not now", null)
-                .show()
+            }.button("Not now").show()
             return
         }
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val sms = Telephony.Sms.getDefaultSmsPackage(this)
-        val apps = packageManager.queryIntentActivities(launcher, 0)
+        val picked = store.messageApps.toMutableSet()
+        val (likely, others) = packageManager.queryIntentActivities(launcher, 0)
             .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
             .filter { it.first != packageName }
             .distinctBy { it.first }
-            // Likely messaging apps first, then everything else by name.
-            .sortedWith(compareBy({ it.first != sms && MESSAGING.none { word -> word in it.first } }, { it.second.lowercase() }))
-        val picked = store.messageApps.toMutableSet()
-        AlertDialog.Builder(this)
-            .setTitle("Read messages from")
-            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), BooleanArray(apps.size) { apps[it].first in picked }) { _, index, on ->
-                if (on) picked += apps[index].first else picked -= apps[index].first
+            .sortedBy { it.second.lowercase() }
+            .partition { it.first == sms || it.first in picked || MESSAGING.any { word -> word in it.first } }
+        val sheet = Sheet(this, "Read messages from", "Everything else is ignored.")
+        val icons = mutableListOf<Pair<String, ImageView>>()
+        fun list(apps: List<Pair<String, String>>) = apps.forEach { (pkg, label) ->
+            sheet.body.addView(
+                LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(24), 0, dp(8), 0)
+                    val icon = ImageView(context).also { icons += pkg to it }
+                    addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)))
+                    addView(Look.toggle(context, label, pkg in picked) { on -> if (on) picked += pkg else picked -= pkg }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                },
+            )
+        }
+        list(likely)
+        sheet.heading("Other apps")
+        list(others)
+        sheet.button("Save", Look.Kind.SOLID) {
+            store.messageApps = picked
+            MessageListener.appsChanged()
+            refresh()
+        }.show()
+        // There can be a hundred of these, so they fill in while the list is already usable.
+        kotlin.concurrent.thread {
+            for ((pkg, view) in icons) {
+                if (!sheet.isShowing) break
+                val icon = try { packageManager.getApplicationIcon(pkg) } catch (e: android.content.pm.PackageManager.NameNotFoundException) { continue }
+                runOnUiThread { view.setImageDrawable(icon) }
             }
-            .setPositiveButton("Save") { _, _ ->
-                store.messageApps = picked
-                MessageListener.appsChanged()
-                refresh()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun setUpDesk() {
-        val service = PhoneService.instance ?: return showServiceHelp()
-        val dialog = AlertDialog.Builder(this).setTitle("Use from my computer")
+        val service = PhoneService.instance ?: return connect.phoneControl()
         if (!store.deskOn) {
-            dialog.setMessage(
+            Sheet(
+                this, "Use from my computer",
                 "Lets Claude on your computer read and answer messages from the apps you picked, and run commands on this phone.\n\n" +
                     "It only works over Tailscale, and each computer has to be allowed here first. Replies you send from the computer go out without asking on the phone.",
-            )
-                .setPositiveButton("Turn on") { _, _ ->
-                    store.deskOn = true
-                    service.desk.start()
-                    refresh()
-                    askToStayAwake()
-                }
-                .setNegativeButton("Cancel", null)
-        } else {
-            val count = store.pairedKeys.size
-            dialog.setMessage("On, at port ${DeskServer.PORT}. Computers allowed: $count.")
-                .setPositiveButton("Close", null)
-                .setNegativeButton("Turn off") { _, _ -> store.deskOn = false; service.desk.stop(); refresh() }
-                .setNeutralButton("Forget computers") { _, _ -> store.pairedKeys = emptySet() }
+            ).button("Turn on", Look.Kind.SOLID) {
+                store.deskOn = true
+                service.desk.start()
+                refresh()
+                askToStayAwake()
+            }.button("Not now").show()
+            return
         }
-        dialog.show()
+        val count = store.pairedKeys.size
+        val sheet = Sheet(
+            this, "Use from my computer",
+            "On, at port ${DeskServer.PORT}. " + when (count) { 0 -> "No computer has been let in yet."; 1 -> "1 computer is allowed in."; else -> "$count computers are allowed in." },
+        )
+        if (count > 0) sheet.button("Forget computers") { store.pairedKeys = emptySet() }
+        sheet.button("Turn off", Look.Kind.DANGER) { store.deskOn = false; service.desk.stop(); refresh() }.show()
     }
 
     /** Without this, Android cuts the app off from the network when the phone has been idle a while. */
@@ -263,60 +251,6 @@ class SettingsActivity : Activity() {
     private fun askToStayAwake() {
         if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-    }
-
-    private fun askForKey() {
-        val field = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = if (store.apiKey == null) "Key" else "Key (saved; leave empty to keep)"
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        }
-        val server = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            hint = "Server (empty for Anthropic)"
-            setText(store.server.orEmpty())
-        }
-        val fields = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, 0, pad, 0)
-            addView(server)
-            addView(field)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Connect to Claude")
-            .setMessage("Use your own proxy by giving its Tailscale address, such as http://pc.tailnet.ts.net:8317 and its key. For Anthropic directly, leave the server empty and use a key from platform.claude.com. The key is stored encrypted on this phone.")
-            .setView(fields)
-            .setPositiveButton("Save") { _, _ ->
-                val key = field.text.toString().trim()
-                val address = server.text.toString().trim().trimEnd('/')
-                val changed = address != store.server.orEmpty()
-                if (address.isNotEmpty() && !address.startsWith("https://") && !address.startsWith("http://")) {
-                    Toast.makeText(this, "The server address must start with http:// or https://", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                // Never send a key saved for one server to a different one.
-                if (changed) store.apiKey = null
-                store.server = address.ifEmpty { null }
-                if (key.isNotEmpty()) store.apiKey = key
-                refresh()
-            }
-            .setNeutralButton("Remove") { _, _ -> store.apiKey = null; refresh() }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun askForContacts() {
-        if (People.allowed(this)) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Know who I mean")
-            .setMessage("When you name someone, Thumbless looks them up in your contacts and asks if more than one person fits. Only the matching names are sent to the AI model, never numbers or the rest of your contacts.")
-            .setPositiveButton("Allow") { _, _ -> requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 2) }
-            .setNegativeButton("Not now", null)
-            .show()
     }
 
     // ---- Speech models ----
@@ -329,30 +263,31 @@ class SettingsActivity : Activity() {
     }
 
     private fun setUpSpeechPack() {
-        val dialog = AlertDialog.Builder(this).setTitle("Better speech, on this phone")
+        val title = "Better speech"
         when {
-            SpeechPack.progress != null -> dialog.setMessage("${SpeechPack.progress}. You can leave this screen while it works.")
-                .setPositiveButton("OK", null)
-                .setNegativeButton("Cancel download") { _, _ -> SpeechPack.remove(this) }
-            SpeechPack.ready(this) -> dialog
-                .setMessage("Your voice is turned into text on this phone and never sent anywhere. The text of your command still goes to the AI model you picked.")
-                .setPositiveButton(if (store.ownDictation) "Use the phone's dictation instead" else "Use it for dictation") { _, _ ->
+            SpeechPack.progress != null -> Sheet(this, title, "${SpeechPack.progress}. You can leave this screen while it works.")
+                .button("Carry on", Look.Kind.SOLID)
+                .button("Cancel download", Look.Kind.DANGER) { SpeechPack.remove(this) }
+            SpeechPack.ready(this) -> Sheet(
+                this, title,
+                "Your voice is turned into text on this phone and never sent anywhere. The text of your command still goes to the AI model you picked.",
+            )
+                .button(if (store.ownDictation) "Use the phone's dictation instead" else "Use it for dictation") {
                     store.ownDictation = !store.ownDictation
                     refresh()
                 }
-                .setNegativeButton("Remove") { _, _ ->
+                .button("Remove the download", Look.Kind.DANGER) {
                     SpeechPack.remove(this)
                     if (store.voice.startsWith(Speaker.OWN)) store.voice = ""
                     column.postDelayed(::refresh, 800)
                 }
-                .setNeutralButton("Close", null)
-            else -> dialog
-                .setMessage("Downloads speech models (${SpeechPack.SIZE}, about 750 MB once unpacked) so Thumbless can listen and talk without Google or the internet. English only.")
-                .setPositiveButton("Download on Wi-Fi") { _, _ -> fetchSpeech(wifiOnly = true) }
-                .setNeutralButton("Use mobile data too") { _, _ -> fetchSpeech(wifiOnly = false) }
-                .setNegativeButton("Not now", null)
-        }
-        dialog.show()
+            else -> Sheet(
+                this, title,
+                "Hears you better and sounds more natural, without Google or the internet. ${SpeechPack.SIZE} to download, about 750 MB once unpacked. English only.",
+            )
+                .button("Download on Wi-Fi", Look.Kind.SOLID) { fetchSpeech(wifiOnly = true) }
+                .button("Use mobile data too") { fetchSpeech(wifiOnly = false) }
+        }.show()
     }
 
     private fun fetchSpeech(wifiOnly: Boolean) {
@@ -392,39 +327,47 @@ class SettingsActivity : Activity() {
         return "${voice.locale.displayCountry.ifEmpty { voice.locale.displayName }} $number" + if (voice.isNetworkConnectionRequired) " (online)" else ""
     }
 
-    private fun speedName(speed: Float) = SPEEDS.firstOrNull { it.first == speed }?.second ?: "normal speed"
+    private fun speedName(speed: Float) = SPEEDS.firstOrNull { it.first == speed }?.second ?: "Normal"
 
     private fun chooseVoice() {
         val own = if (SpeechPack.ready(this)) OWN_VOICES.indices.map { Speaker.OWN + it } else emptyList()
-        val voices = own + speaker().voices().map { it.name }
-        if (voices.isEmpty()) {
-            Toast.makeText(this, "Voices are still loading, or none are installed. Try again in a moment.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val before = store.voice
-        val names = listOf("Most natural available") + voices.map(::voiceName)
-        AlertDialog.Builder(this)
-            .setTitle("Voice")
-            .setSingleChoiceItems(names.toTypedArray(), voices.indexOf(before) + 1) { _, index ->
-                store.voice = if (index == 0) "" else voices[index - 1]
+        val phone = speaker().voices().map { it.name }
+        val sheet = Sheet(this, "Voice", "Tap one to hear it.")
+        fun fill() {
+            sheet.body.removeAllViews()
+            sheet.body.addView(
+                LinearLayout(this).apply {
+                    setPadding(dp(20), dp(2), dp(20), dp(12))
+                    for ((speed, name) in SPEEDS) {
+                        val on = speed == store.voiceSpeed
+                        addView(
+                            Look.text(context, name, 14f, 570, if (on) Look.INK else Color.WHITE).apply {
+                                gravity = Gravity.CENTER
+                                minHeight = dp(44)
+                                background = Look.pressable(Look.rounded(context, if (on) Color.WHITE else Look.CARD, 22))
+                                contentDescription = "Speed: $name" + if (on) ", chosen" else ""
+                                onPress { store.voiceSpeed = speed; speaker().say("This is how fast I'll talk."); fill() }
+                            },
+                            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) },
+                        )
+                    }
+                },
+            )
+            fun voice(id: String, name: String, about: String) = sheet.choice(name, about, store.voice == id) {
+                store.voice = id
                 speaker().say("Done. I sent it, and I'll tell you when they reply.")
+                fill()
             }
-            .setPositiveButton("Save") { _, _ -> refresh() }
-            .setNeutralButton("Speed") { _, _ -> chooseSpeed() }
-            .setNegativeButton("Cancel") { _, _ -> store.voice = before; refresh() }
-            .setOnCancelListener { store.voice = before; refresh() }
-            .show()
-    }
-
-    private fun chooseSpeed() {
-        AlertDialog.Builder(this)
-            .setTitle("Speed")
-            .setSingleChoiceItems(SPEEDS.map { it.second.replaceFirstChar(Char::uppercase) }.toTypedArray(), SPEEDS.indexOfFirst { it.first == store.voiceSpeed }) { _, index ->
-                store.voiceSpeed = SPEEDS[index].first
-                speaker().say("This is how fast I'll talk.")
-            }
-            .setPositiveButton("Save") { _, _ -> refresh() }
-            .show()
+            voice("", "Automatic", "The most natural voice available")
+            if (own.isNotEmpty()) sheet.heading("On this phone")
+            own.forEachIndexed { index, id -> voice(id, voiceName(id), if (index < 5) "Woman" else "Man") }
+            if (phone.isNotEmpty()) sheet.heading("From Android")
+            phone.forEach { voice(it, voiceName(it), "") }
+        }
+        fill()
+        sheet.button("Done", Look.Kind.SOLID)
+        sheet.setOnDismissListener { refresh() }
+        sheet.show()
     }
 
     /** The phone's own screen for picking a speech service and downloading languages. */
@@ -434,33 +377,11 @@ class SettingsActivity : Activity() {
         startActivity(Intent(Settings.ACTION_SETTINGS))
     }
 
-    private fun chooseModel() {
-        AlertDialog.Builder(this)
-            .setTitle("Model")
-            .setItems(store.models().map { it.second }.toTypedArray()) { _, index ->
-                store.model = store.models()[index].first
-                refresh()
-            }
-            .show()
-    }
-
-    private fun showLessons() {
-        AlertDialog.Builder(this)
-            .setTitle("What it has learned")
-            .setMessage(
-                listOf(store.routes().joinToString("\n") { "• ${it.purpose} (${it.steps.size} steps)" }, store.lessonsText())
-                    .filter { it.isNotEmpty() }.joinToString("\n\n")
-                    .ifEmpty { "Nothing yet. After a command works, it saves the quickest way to do it again." },
-            )
-            .setPositiveButton("OK", null)
-            .setNeutralButton("Forget all") { _, _ -> store.clearLessons(); store.clearRoutes(); refresh() }
-            .show()
-    }
-
     companion object {
-        private val OWN_VOICES = List(5) { "Natural woman ${it + 1}" } + List(5) { "Natural man ${it + 1}" }
+        /** Named after birds, five women then five men, in the order the speech model numbers them. */
+        private val OWN_VOICES = listOf("Wren", "Lark", "Linnet", "Dove", "Merle", "Finch", "Rook", "Heron", "Martin", "Jay")
 
-        private val SPEEDS = listOf(0.85f to "slower", 1f to "normal speed", 1.15f to "a bit faster", 1.3f to "faster", 1.5f to "much faster")
+        private val SPEEDS = listOf(0.85f to "Slow", 1f to "Normal", 1.15f to "Brisk", 1.3f to "Fast", 1.5f to "Rapid")
         private val MESSAGING = listOf("whatsapp", "messag", "telegram", "signal", "securesms", "discord", "slack", "viber", "wechat", "tencent.mm")
     }
 }

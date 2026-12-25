@@ -106,8 +106,8 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             if (hash in refused || now - lastAsked < 20_000 || phone.agent.busy || phone.locked) return false
             lastAsked = now
             val answer = phone.overlay.ask(
-                "A computer on your Tailscale network wants to read your messages and control this phone.\n\n" +
-                    "Only allow it if its code is ${code(hash)}.",
+                "Let this computer in?",
+                "A computer on your Tailscale network wants to read your messages and control this phone. Only allow it if its code is ${code(hash)}.",
                 "Allow", 25,
             )
             lastAsked = System.currentTimeMillis()

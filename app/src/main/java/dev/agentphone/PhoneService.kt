@@ -314,6 +314,7 @@ class PhoneService : AccessibilityService() {
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var node: AccessibilityNodeInfo? = element.node
         while (node != null && !(if (long) node.isLongClickable else node.isClickable)) node = node.parent
+        visibleBox(node ?: element.node).let { if (it.size > 0) overlay.touched((it.left + it.right) / 2f, (it.top + it.bottom) / 2f) }
         if (node?.performAction(action) == true) return
         val seen = visibleBox(element.node)
         if (seen.size == 0L) throw ToolError("That element is not on screen. Scroll to it first.")
@@ -322,7 +323,10 @@ class PhoneService : AccessibilityService() {
         gesture(x, y, x, y, if (long) 700 else 60)
     }
 
-    fun tapAt(x: Int, y: Int) = (x * shotScale to y * shotScale).let { (px, py) -> gesture(px, py, px, py, 60) }
+    fun tapAt(x: Int, y: Int) = (x * shotScale to y * shotScale).let { (px, py) ->
+        gesture(px, py, px, py, 60)
+        overlay.touched(px, py)
+    }
 
     // Our own card must not catch a touch meant for the app underneath.
     private fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) =

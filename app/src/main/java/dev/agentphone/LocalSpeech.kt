@@ -239,6 +239,12 @@ class LocalDictation(private val context: Context, private val events: Dictation
         running = false
     }
 
+    @Volatile private var finished = false
+
+    override fun finish() {
+        finished = true
+    }
+
     private fun tell(work: Dictation.Events.() -> Unit) = main.post { if (running) events.work() }
 
     @SuppressLint("MissingPermission")
@@ -282,7 +288,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
             while (!vad.empty()) vad.pop()
 
             if (speechEnds < 0) {
-                if (SystemClock.elapsedRealtime() - began > PATIENCE) {
+                if (finished || SystemClock.elapsedRealtime() - began > PATIENCE) {
                     tell { onFailed("I didn't catch that") }
                     return
                 }
@@ -291,7 +297,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
                 continue
             }
             val quiet = sound.size - speechEnds
-            if (quiet > PAUSE || sound.size > LONGEST) {
+            if (finished || quiet > PAUSE || sound.size > LONGEST) {
                 finish(sound.copy())
                 return
             }

@@ -44,6 +44,9 @@
             android:exported="true"
             android:label="Settings" />
 
+        <activity android:name=".SetupActivity" android:exported="false" android:label="Set up" />
+        <activity android:name=".KnownActivity" android:exported="false" android:label="What it knows" />
+
         <service
             android:name=".PhoneService"
             android:exported="false"
