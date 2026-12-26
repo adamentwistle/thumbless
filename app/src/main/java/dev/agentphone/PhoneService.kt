@@ -48,6 +48,7 @@ class PhoneService : AccessibilityService() {
         instance = this
         if (store.deskOn) desk.start()
         wake.begin()
+        Routines.schedule(this) // Android drops alarms when an app is force-stopped.
     }
 
     /** Someone the user is waiting on has written. */

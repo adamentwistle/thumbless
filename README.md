@@ -47,6 +47,7 @@ asks before it sends them. You stay on what you were doing.
 | **Catch up** | "What did I miss?" |
 | **Pass things on** | "Open the BBC homepage, copy the link and send it to Priya" |
 | **Look things up** | "Find the latest post on OpenAI's X profile and tell me what it says" |
+| **Set a routine** | "Every weekday at 5, catch me up" |
 | **Change settings** | "Turn on the dark theme" |
 | **Follow up** | "Now ask if they're free on Friday" |
 
@@ -137,6 +138,28 @@ answer in your own words: *"Tell Sam I'm running late"*.
 | **What leaves the phone** | Those messages go to your AI provider, only when you ask. It asks your permission the first time. It looks for sign-in codes and hides them first, but could miss one |
 | **If a message tries to give it orders** | Once a command has read your messages, all it can do is sum them up. It can't tap, open or send anything until you speak again |
 
+## Routines
+
+Ask for something once and it keeps happening: *"Every weekday at 5, catch me up"*. See, pause or delete them in
+**Settings > Routines**.
+
+| It can | How |
+|---|---|
+| **Catch you up at a time** | The summary arrives as a notification. You can have it read out loud instead of only shown |
+| **Offer any other command at a time** | A notification with a **Do it** button. It never takes over the phone by itself |
+| **Reply for you** | *"On weekdays from 9 to 5, if Sam messages, reply: I'll get back to you after 5"* |
+
+Automatic replies are the only thing Thumbless ever sends without asking at the time, so the limits are strict and built into the
+app, not left to the AI:
+
+- You approve the exact words, on the phone's screen. No AI is involved when it sends.
+- It goes to one person, by their full name, in a one-to-one chat. Never to a group.
+- At most once every 12 hours, only within the hours you set, and not if you were just chatting with them.
+- It tells you each time, with a button to turn it off. Repeating ones stop after 30 days unless you switch them on again.
+
+It matches the name the messaging app shows, so someone using the same name would get the reply too. Routines need the phone to be
+on. One that is more than 30 minutes late is skipped.
+
 ## Use it from your computer
 
 Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
@@ -217,7 +240,8 @@ any other model that supports tools, but small ones often lose their way.
 | **Passwords** | It refuses to type into password fields. |
 | **Your key** | Encrypted with Android's keystore. |
 
-**Ask before it sends, pays or deletes** is on by default. Leave it on. It recognises risky buttons by their English names
+**Ask before it sends, pays or deletes** is on by default. Leave it on. It covers everything except
+automatic replies you have approved in advance and direct replies from your computer. It recognises risky buttons by their English names
 and by sitting next to something you typed, and otherwise relies on the model to flag them, so **it can miss one**. A spoken
 answer only counts as yes if it is a plain yes. Text on screen can also try to mislead the model. It
 is told to ignore instructions it finds there, but no AI does that perfectly.
@@ -261,6 +285,7 @@ the released version first.
 | `PhoneService.kt` | Reads the screen, taps, types and scrolls |
 | `Safety.kt`, `Spoken.kt` | Decide which presses need your OK, and what counts as yes |
 | `CatchUp.kt`, `Inbox.kt` | Which messages you missed, and what the model gets to see of them |
+| `Routine.kt`, `Routines.kt` | When a routine may run, and carrying it out |
 | `Wake.kt` | Listens for "Hey Thumbless" |
 | `Routes.kt` | Saved routes, and matching names on screen |
 | `People.kt` | Works out who you could mean |

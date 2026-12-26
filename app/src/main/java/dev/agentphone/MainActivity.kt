@@ -688,6 +688,7 @@ class MainActivity : Activity() {
         private val IDEAS = listOf(
             Idea(R.drawable.ic_chat, "Text {someone} on WhatsApp: {message}", "Message"),
             Idea(R.drawable.ic_link, "Open {a website}, copy the link and send it to {someone} on WhatsApp", "Share"),
+            Idea(R.drawable.ic_clock, "Every weekday at {5pm}, catch me up", "Routine"),
             Idea(R.drawable.ic_sliders, "Turn on {a setting}", "Phone setting"),
             Idea(R.drawable.ic_search, "Open {an app} and find {something}", "Look up"),
         )

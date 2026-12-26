@@ -30,6 +30,13 @@ object People {
             "Ignore this for words that are not meant as a name."
     }
 
+    /** Whether a contact has exactly this name. */
+    fun has(context: Context, name: String) = allowed(context) && try {
+        names(context).any { it.trim().equals(name, ignoreCase = true) }
+    } catch (e: RuntimeException) {
+        false
+    }
+
     private fun names(context: Context): List<String> {
         val column = ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
         val found = mutableListOf<String>()

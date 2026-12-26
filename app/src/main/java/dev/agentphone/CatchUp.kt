@@ -19,13 +19,29 @@ object CatchUp {
         @Volatile var sent: String? = null
     }
 
+    class Summary(val say: String, val items: List<Item>)
+
+    /** Reads what the model passed to sum_up. */
+    fun summary(input: Map<*, *>, chats: List<Chat>): Summary {
+        val say = (input["say"] as? String)?.trim()?.ifEmpty { null } ?: throw ToolError("say is empty.")
+        val items = (input["chats"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { map ->
+            val chat = chats.firstOrNull { it.number == (map["chat"] as? Number)?.toInt() } ?: return@mapNotNull null
+            val replies = if (chat.canReply) (map["replies"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.trim()?.ifEmpty { null } }.distinct().take(2) else emptyList()
+            Item(chat.last, (map["gist"] as? String).orEmpty().trim(), map["needs_answer"] == true, replies)
+        }
+        return Summary(say, items.distinctBy { it.message.chatKey }.sortedByDescending { it.needsAnswer })
+    }
+
+    /** Marks the user's side of a chat when a routine wrote it. It doesn't count as the user having answered. */
+    const val AUTOMATIC = "automatic reply"
+
     private const val CHATS = 20
     private const val EACH = 12
     private const val LONGEST = 400
 
     /** Unseen messages from others that came after the user's own last word in that chat. */
     fun missed(all: List<Message>, seen: Set<Int>): List<Message> = all.groupBy { it.chatKey }.values.flatMap { chat ->
-        val answered = chat.filter { it.mine }.maxOfOrNull { it.time } ?: Long.MIN_VALUE
+        val answered = chat.filter { it.mine && it.sender != AUTOMATIC }.maxOfOrNull { it.time } ?: Long.MIN_VALUE
         chat.filter { !it.mine && it.time > answered && it.id !in seen }
     }
 
@@ -59,7 +75,7 @@ object CatchUp {
                     .put("already_told", chat.told).apply { if (chat.leftOut > 0) put("earlier_messages_left_out", chat.leftOut) }
                     .put(
                         "messages",
-                        JSONArray(chat.messages.map { JSONObject().put("from", if (it.mine) "the user" else it.sender).put("time", clock.format(Instant.ofEpochMilli(it.time))).put("text", safe(it.text)) }),
+                        JSONArray(chat.messages.map { JSONObject().put("from", if (it.sender == AUTOMATIC && it.mine) "the user's automatic reply" else if (it.mine) "the user" else it.sender).put("time", clock.format(Instant.ofEpochMilli(it.time))).put("text", safe(it.text)) }),
                     )
             },
         ).toString()

@@ -208,6 +208,18 @@ class Store(context: Context) {
 
     fun clearRoutes() = prefs.edit().remove("routes").apply()
 
+    fun routines(): List<Routine> {
+        val list = JSONArray(prefs.getString("routines", "[]")!!)
+        return List(list.length()) { Routine.from(list.getJSONObject(it)) }
+    }
+
+    /** Only [Routines] may call this, which does so one change at a time. */
+    fun saveRoutines(routines: List<Routine>) = prefs.edit().putString("routines", JSONArray(routines.map { it.toJson() }).toString()).apply()
+
+    var routinesPaused: Boolean
+        get() = prefs.getBoolean("routines_paused", false)
+        set(value) = prefs.edit().putBoolean("routines_paused", value).apply()
+
     /** Whether the setup screen has opened by itself once already. */
     var welcomed: Boolean
         get() = prefs.getBoolean("welcomed", false)

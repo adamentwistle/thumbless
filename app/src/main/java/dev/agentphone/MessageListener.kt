@@ -29,7 +29,8 @@ class MessageListener : NotificationListenerService() {
 
     /** Opened, swiped away, or read on another device: either way the user knows about it. */
     override fun onNotificationRemoved(removed: StatusBarNotification, ranking: RankingMap, reason: Int) {
-        if (reason in HANDLED) inbox.markSeen(removed.key)
+        val byApp = reason == REASON_APP_CANCEL || reason == REASON_APP_CANCEL_ALL
+        if (reason in HANDLED && !(byApp && inbox.justAnswered(removed.key))) inbox.markSeen(removed.key)
     }
 
     private fun read(posted: StatusBarNotification, isNews: Boolean) {
@@ -61,7 +62,11 @@ class MessageListener : NotificationListenerService() {
         } else {
             emptyList() // Something like "Checking for new messages": not a message.
         }
-        if (isNews) added.filter { !it.mine }.forEach(::alertIfWatched)
+        if (!isNews) return
+        val news = added.filter { !it.mine }
+        news.forEach(::alertIfWatched)
+        val group = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION) || chat != title
+        if (!group) news.lastOrNull()?.takeIf { it.sender == chat }?.let { Routines.wrote(applicationContext, it) }
     }
 
     private fun appName(pkg: String) = try {
@@ -152,12 +157,14 @@ class MessageListener : NotificationListenerService() {
         // Notification keys look like "0|com.whatsapp|1|tag|10234".
         private fun packageOf(key: String) = key.split("|").getOrElse(1) { "" }
 
-        fun reply(messageId: Int, text: String): Message {
+        /** [automatic] leaves the message unseen, because the user still hasn't read it. */
+        fun reply(messageId: Int, text: String, automatic: Boolean = false): Message {
             val listener = instance ?: throw ToolError("Notification access is off on the phone.")
             if (text.isBlank()) throw ToolError("The reply is empty.")
             val message = inbox.find(messageId) ?: throw ToolError("There is no message $messageId. List the messages again.")
             val action = replies[message.chatKey]
                 ?: throw ToolError("${message.app} gave no reply button for this chat. Use run_command to answer in the app itself.")
+            if (automatic) inbox.markAutomatic(message.chatKey, text)
             val fill = Intent()
             val values = Bundle()
             action.remoteInputs.forEach { if (it.allowFreeFormInput) values.putCharSequence(it.resultKey, text) }
@@ -168,7 +175,7 @@ class MessageListener : NotificationListenerService() {
                 replies.remove(message.chatKey)
                 throw ToolError("That notification has expired. Use run_command to answer in the app itself.")
             }
-            inbox.markSeen(message.chatKey)
+            if (!automatic) inbox.markSeen(message.chatKey)
             return message
         }
     }
