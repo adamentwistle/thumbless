@@ -162,6 +162,15 @@ on. One that is more than 30 minutes late is skipped.
 
 ## Use it from your computer
 
+### With Fingerless
+
+[Fingerless](https://github.com/adamentwistle/fingerless) is the desktop version of Thumbless, for Linux with Hyprland. Pair the two and either can use the other: ask your
+computer to text someone from your phone, or say *"on my computer, open the slides"* to your phone. Turn on **Settings > Use from
+my computer** here, then pair from Settings in Fingerless. When the computer needs your OK for something you asked for on the
+phone, it asks on the phone.
+
+### With Claude Code and other MCP clients
+
 Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
 messages, reply, and run commands on the phone while you stay at your keyboard. It only answers over
 [Tailscale](https://tailscale.com), and each computer has to be let in on the phone first.
@@ -291,6 +300,7 @@ the released version first.
 | `People.kt` | Works out who you could mean |
 | `Speech.kt`, `LocalSpeech.kt` | Listening and talking, through Android or on the phone |
 | `DeskServer.kt`, `Mcp.kt` | The MCP server |
+| `Computer.kt` | Using the paired computer |
 | `Mark.kt`, `Light.kt`, `Look.kt`, `Sheet.kt`, `Overlay.kt` | The living hand, the light, and everything you see |
 
 `adb shell setprop log.tag.AgentPhone DEBUG` logs every screen it reads, including private text.

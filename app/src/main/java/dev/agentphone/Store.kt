@@ -130,27 +130,42 @@ class Store(context: Context) {
 
     private fun keyName(provider: Provider) = "api_key_${provider.name}"
 
-    fun key(provider: Provider): String? = try {
-        prefs.getString(keyName(provider), null)?.let { stored ->
+    fun key(provider: Provider): String? = secret(keyName(provider))
+
+    fun setKey(provider: Provider, value: String?) = setSecret(keyName(provider), value)
+
+    /** The computer this phone can use, if one has been paired. */
+    fun computer(): Computer? {
+        val key = secret("computer_key") ?: return null
+        return Computer(prefs.getString("computer_name", "")!!, prefs.getString("computer_address", "")!!, prefs.getInt("computer_port", 0), key)
+    }
+
+    fun saveComputer(computer: Computer?, key: String?) {
+        prefs.edit().putString("computer_name", computer?.name).putString("computer_address", computer?.address).putInt("computer_port", computer?.port ?: 0).apply()
+        setSecret("computer_key", key.takeIf { computer != null })
+    }
+
+    private fun secret(name: String): String? = try {
+        prefs.getString(name, null)?.let { stored ->
             val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(data))
         }
     } catch (e: java.security.GeneralSecurityException) {
-        null // The keystore key is gone, so the user has to enter the API key again.
+        null // The keystore key is gone, so the user has to enter it again.
     }
 
-    fun setKey(provider: Provider, value: String?) {
+    private fun setSecret(name: String, value: String?) {
         if (value == null) {
-            prefs.edit().remove(keyName(provider)).apply()
+            prefs.edit().remove(name).apply()
             return
         }
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val data = cipher.doFinal(value.toByteArray())
         val encoded = listOf(cipher.iv, data).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }
-        prefs.edit().putString(keyName(provider), encoded).apply()
+        prefs.edit().putString(name, encoded).apply()
     }
 
     private fun secretKey(): SecretKey {

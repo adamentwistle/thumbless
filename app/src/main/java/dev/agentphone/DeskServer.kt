@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.PowerManager
 import android.util.Log
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.IOException
@@ -76,7 +77,7 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             if (!isPrivate(client.localAddress)) return
             client.soTimeout = 15_000
             val request = Http.read(BufferedInputStream(client.getInputStream())) ?: return
-            val (status, body) = answer(request)
+            val (status, body) = answer(request, client.inetAddress)
             Http.write(client.getOutputStream(), status, body)
         } catch (e: IOException) {
             Log.i(TAG, "Connection dropped: ${e.message}")
@@ -85,7 +86,7 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
         }
     }
 
-    private fun answer(request: Http.Request): Pair<Int, String> {
+    private fun answer(request: Http.Request, from: InetAddress): Pair<Int, String> {
         if (request.path != "/mcp") return 404 to ""
         // Web pages send Origin; MCP programs don't. This keeps websites from talking to the phone.
         if ("origin" in request.headers) return 403 to ""
@@ -93,8 +94,24 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
         if (token.length < 20) return 401 to ""
         if (!allowed(token)) return 401 to ""
         if (request.method != "POST") return 405 to ""
+        meet(request.body, from)?.let { return 200 to it.toString() }
         val reply = mcp.handle(request.body) ?: return 202 to ""
         return 200 to reply.toString()
+    }
+
+    /**
+     * Fingerless, on a computer the user has just let in, says how this phone can use it in return. The address is
+     * the one it is calling from, so it can only ever offer itself. Null for every other message.
+     */
+    private fun meet(body: String, from: InetAddress): JSONObject? {
+        val message = try { JSONObject(body) } catch (e: JSONException) { return null }
+        if (message.optString("method") != "fingerless/pair") return null
+        val params = message.optJSONObject("params") ?: JSONObject()
+        val computer = if (isTailscale(from) || from.isLoopbackAddress) Computer.from(params, from.hostAddress!!.substringBefore('%')) else null
+        val reply = JSONObject().put("jsonrpc", "2.0").put("id", message.opt("id") ?: JSONObject.NULL)
+        if (computer == null) return reply.put("error", JSONObject().put("code", -32602).put("message", "Not a computer this phone can use"))
+        store.saveComputer(computer, params.getString("key"))
+        return reply.put("result", JSONObject())
     }
 
     private fun allowed(token: String): Boolean {
@@ -107,7 +124,7 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             lastAsked = now
             val answer = phone.overlay.ask(
                 "Let this computer in?",
-                "A computer on your Tailscale network wants to read your messages and control this phone. Only allow it if its code is ${code(hash)}.",
+                "A computer on your Tailscale network wants to read your messages and control this phone. If it runs Fingerless, this phone will be able to use it too. Only allow it if its code is ${code(hash)}.",
                 "Allow", 25, remote = false,
             )
             lastAsked = System.currentTimeMillis()
@@ -169,7 +186,7 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             if (command.isBlank()) throw ToolError("The command is empty.")
             if (phone.locked) throw ToolError("The phone is locked. Ask the user to unlock it first.")
             if (input.optBoolean("fresh") && !phone.agent.busy) phone.agent.startFresh()
-            if (!phone.agent.startIfIdle(command)) throw ToolError("The phone is already busy with a command. Check command_status.")
+            if (!phone.agent.startIfIdle(command, fromComputer = true)) throw ToolError("The phone is already busy with a command. Check command_status.")
             progress(50)
         },
         Mcp.Tool(

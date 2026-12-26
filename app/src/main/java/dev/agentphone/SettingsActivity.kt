@@ -267,7 +267,7 @@ class SettingsActivity : Activity() {
         if (!store.deskOn) {
             Sheet(
                 this, "Use from my computer",
-                "Lets Claude on your computer read and answer messages from the apps you picked, and run commands on this phone.\n\n" +
+                "Lets Fingerless or Claude on your computer read and answer messages from the apps you picked, and run commands on this phone.\n\n" +
                     "It only works over Tailscale, and each computer has to be allowed here first. Replies you send from the computer go out without asking on the phone.",
             ).button("Turn on", Look.Kind.SOLID) {
                 store.deskOn = true
@@ -280,7 +280,8 @@ class SettingsActivity : Activity() {
         val count = store.pairedKeys.size
         val sheet = Sheet(
             this, "Use from my computer",
-            "On, at port ${DeskServer.PORT}. " + when (count) { 0 -> "No computer has been let in yet."; 1 -> "1 computer is allowed in."; else -> "$count computers are allowed in." },
+            "On, at port ${DeskServer.PORT}. " + when (count) { 0 -> "No computer has been let in yet."; 1 -> "1 computer is allowed in."; else -> "$count computers are allowed in." } +
+                (store.computer()?.let { " This phone can use ${it.name}: just mention your computer in a command." } ?: ""),
         )
         sheet.body.addView(
             Look.column(this) {
@@ -289,7 +290,7 @@ class SettingsActivity : Activity() {
             },
         )
         sheet.note("When this is on, Claude passes your yes or no to the phone. It is told never to answer for you, but nothing on the phone can check that.", 0)
-        if (count > 0) sheet.button("Forget computers") { store.pairedKeys = emptySet() }
+        if (count > 0) sheet.button("Forget computers") { store.pairedKeys = emptySet(); store.saveComputer(null, null) }
         sheet.button("Turn off", Look.Kind.DANGER) { store.deskOn = false; service.desk.stop(); refresh() }.show()
     }
 

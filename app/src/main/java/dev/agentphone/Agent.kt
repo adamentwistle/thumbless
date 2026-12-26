@@ -75,9 +75,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     }
 
     @Synchronized
-    fun startIfIdle(command: String): Boolean {
+    fun startIfIdle(command: String, fromComputer: Boolean = false): Boolean {
         if (busy) return false
-        start(command)
+        start(command, handsFree = false) { run(command, fromComputer) }
         return true
     }
 
@@ -167,6 +167,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var routeFailure = ""
     private var refusedByUser = false
 
+    /** The computer this command may use. */
+    private var computer: Computer? = null
+
     /** Chats read for this command. Once there are any, nothing else may be done until the user speaks again. */
     private var chats = emptyList<CatchUp.Chat>()
     private var items = emptyList<CatchUp.Item>()
@@ -220,7 +223,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         if (stopped || Thread.currentThread().isInterrupted) throw InterruptedException()
     }
 
-    private fun run(command: String): String {
+    private fun run(command: String, fromComputer: Boolean = false): String {
         val key = store.apiKey ?: return "Add an AI connection in Thumbless first."
         val model = store.model
         // Each provider keeps the conversation in its own format, so a new one has to start afresh.
@@ -240,6 +243,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         chats = emptyList()
         summary = null
         val began = SystemClock.elapsedRealtime()
+        // Two devices handing the same command back and forth would never end.
+        computer = if (fromComputer) null else store.computer()
+        val tools = if (computer == null) TOOLS else TOOLS + USE_COMPUTER
         val brain = connect(key, model)
         try {
             Thread.sleep(500) // Let our own window get out of the way.
@@ -256,7 +262,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             )
             repeat(MAX_STEPS) {
                 checkStopped()
-                val reply = brain.next(SYSTEM, TOOLS, history)
+                val reply = brain.next(SYSTEM, tools, history)
                 checkStopped()
                 Log.i(TAG, "usage ${reply.usage}")
                 when (reply.ending) {
@@ -365,7 +371,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     private fun act(tool: String, input: Input): String {
         if (phone.locked) throw ToolError("The phone is locked. Ask the user to unlock it.")
-        val leavingApp = tool in setOf("open_app", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine")
+        val leavingApp = tool in setOf("open_app", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
         if (!leavingApp && phone.currentPackage() == phone.packageName) {
             throw ToolError("You can't operate the agent's own app. Open another app.")
         }
@@ -413,6 +419,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "create_routine" -> return createRoutine(input)
             "list_routines" -> return store.routines().joinToString("\n") { "${it.id}. ${it.describe()} (${if (it.live(ZonedDateTime.now())) "on" else "off"})" }.ifEmpty { "There are none." } +
                 if (store.routinesPaused) "\nAll routines are paused. The user can change that in Settings > Routines." else ""
+            "use_computer" -> return useComputer(input.text("command"))
             "set_routine" -> return setRoutine(input.number("id"), input.text("state"))
             "alert_on_reply" -> return MessageListener.watch(input.text("person"))
             "run_steps" -> {
@@ -561,6 +568,23 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         return yes
     }
 
+    /** The computer asks before anything that matters, and its questions come here, where the user is. */
+    private fun useComputer(command: String): String {
+        val computer = computer ?: throw ToolError("No computer is paired. The user can pair one in Fingerless on the computer.")
+        show("Asking ${computer.name}")
+        val answer = computer.run(command, ::show) { question ->
+            val asked = SystemClock.elapsedRealtime()
+            val yes = agreed("${computer.name}: ${question.title}", question.detail, question.yes, quote = false)
+            waited += SystemClock.elapsedRealtime() - asked
+            if (!yes) {
+                refusedByUser = said.isEmpty()
+                throw ToolError(correction("The user said no. Stop here and ask what they would like instead."))
+            }
+            true
+        }
+        return "${computer.name} says:\n<screen>\n$answer\n</screen>"
+    }
+
     private fun createRoutine(input: Input): String {
         if (!Routines.canTell(phone)) throw ToolError("Routines report in notifications, which are off. The user has to turn on Questions in notifications in Settings first.")
         val now = ZonedDateTime.now()
@@ -707,7 +731,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
         /** Tools that don't touch the screen, so there is nothing new to look at. */
-        private val QUIET = setOf("alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine")
+        private val QUIET = setOf("alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
 
         private val READING = setOf("read_messages", "sum_up")
 
@@ -734,6 +758,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             When the user wants something to happen later, regularly, or whenever someone writes, use create_routine. A routine can do three things: sum up their messages at a time, offer any other command at a time for them to start with one tap, or send one fixed reply when a named person writes to them within set hours. It can't decide what to say, send anything else by itself, or react to anything but a message from one person. If they want more than that, say what it can do instead. Ask if you don't know the person or the hours, such as when they say “while I'm working”. For a reply, use the user's own words. To change a routine, use list_routines, then delete the old one after the new one is set up.
 
             After sending a message to someone, use alert_on_reply once with the name shown on the chat, so the user hears when they answer. If it fails, carry on without mentioning it unless the user asked for an alert.
+
+            If there is a use_computer tool and the user mentions their computer, PC, desktop or laptop, use it for that part, and say everything it needs in the command, since the computer can't see this phone.
 
             Save time: you can call several tools in one turn, and they run in order until one fails. When you already know the next few steps, use run_steps to do them in one go. If a saved route fits the command, start with run_steps straight away, following the route with its {blanks} filled in and giving its name, even if the screen shows something else now. run_steps stops by itself before a press that sends or buys. When you press send, call alert_on_reply in the same turn.
 
@@ -792,6 +818,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         )
 
         val SUM_UP = tool("sum_up", "Show and read out the summary of the messages. This ends the command.", mapOf("say" to string("The spoken summary"), "chats" to summaries))
+
+        private val USE_COMPUTER = tool("use_computer", "Have the user's own computer do something in any app there, in plain words. It reports back when it is done. It asks the user here before it sends, runs or deletes anything.", mapOf("command" to string("What to do, such as: open https://example.com and show it to me")))
 
         private val TOOLS = listOf(
             tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
