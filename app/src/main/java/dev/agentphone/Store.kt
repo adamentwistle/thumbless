@@ -69,6 +69,14 @@ class Store(context: Context) {
         get() = prefs.getStringSet("message_apps", emptySet())!!.toSet()
         set(value) = prefs.edit().putStringSet("message_apps", value).apply()
 
+    /** Whether messages may go to the AI provider when the user asks what they missed. */
+    var catchUp: Boolean
+        get() = prefs.getBoolean("catch_up", false)
+        set(value) = prefs.edit().putBoolean("catch_up", value).apply()
+
+    /** Who the AI provider is, in a sentence. */
+    val providerName get() = if (provider == Provider.OWN) "your own AI server" else provider.title
+
     var askFirst: Boolean
         get() = prefs.getBoolean("ask_first", true)
         set(value) = prefs.edit().putBoolean("ask_first", value).apply()

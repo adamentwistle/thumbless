@@ -365,6 +365,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         val command = if (before == null) 0 else before.size + TAIL
         var speechEnds = -1 // Position in samples of the last speech heard.
         var shownAt = 0
+        var checked = before == null
         while (running) {
             val count = microphone.read(chunk, 0, chunk.size)
             if (count <= 0) {
@@ -379,13 +380,21 @@ class LocalDictation(private val context: Context, private val events: Dictation
             // Joining halfway through a sentence, the detector can take a second or more to realise that it is speech,
             // so loudness counts too. The first moment is only the end of the wake phrase.
             val speaking = vad.isSpeechDetected() || (before != null && sound.size < before.size + RATE * 5 && loudness > 0.02f)
-            if (speaking && sound.size >= command) speechEnds = sound.size
+            if (speaking && sound.size >= command) {
+                speechEnds = sound.size
+                saidMore = true
+            }
             while (!vad.empty()) vad.pop()
 
             if (speechEnds < 0) {
                 if (finished || SystemClock.elapsedRealtime() - began > PATIENCE) {
                     tell { onFailed("I didn't catch that") }
                     return
+                }
+                if (!checked) {
+                    if (sound.size < before!!.size + SHORT) continue
+                    checked = true
+                    readShort(sound.copy())
                 }
                 // Keep just enough from before the first word that its start isn't clipped.
                 if (sound.size > command) sound.keepLast(RATE)
@@ -410,6 +419,18 @@ class LocalDictation(private val context: Context, private val events: Dictation
                 }
             }
         }
+    }
+
+    @Volatile private var saidMore = false
+
+    /** "Hey Thumbless, what did I miss?" in one breath can be over before listening has properly begun. */
+    private fun readShort(sound: FloatArray) = Models.hearing.use { model ->
+        val text = model.read(sound)
+        val command = Wake.trim(text)
+        // Without the phrase in front, there is no telling what this was.
+        if (saidMore || command.equals(text, ignoreCase = true) || command.count { it == ' ' } < 1) return@use
+        Log.i("AgentPhone", "short command, said with the wake phrase")
+        tell { onDone(text) }
     }
 
     private fun finish(sound: FloatArray) {
@@ -462,6 +483,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         const val PAUSE = RATE * 17 / 10
         const val TAIL = RATE * 7 / 10
         const val LONGEST = RATE * 60
+        const val SHORT = RATE * 3 / 2
     }
 }
 

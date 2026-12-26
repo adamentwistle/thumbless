@@ -55,14 +55,25 @@ class Overlay(private val service: PhoneService) {
         if (label == null) showBar(text) else if (label.text.toString() != text) change(label, text)
     }
 
-    fun result(text: String, summary: String = "") {
+    /** Counts commands and answers, so one that is still being read out can't open the microphone after the user has moved on. */
+    @Volatile private var turn = 0
+
+    /** A new command: whatever was being said no longer matters. */
+    fun begin() {
+        turn++
+        main.post { speaker.quiet() }
+    }
+
+    fun result(text: String, summary: String = "", replies: Boolean = false) {
         main.post {
             hideRim()
-            showResult(text, summary)
+            // The home screen shows the same answer itself.
+            if (summary.isNotEmpty() && MainActivity.visible) hide() else showResult(text, summary, replies)
         }
         val handsFree = service.agent.handsFree && summary.isNotEmpty()
+        val mine = ++turn
         // "Which Sam do you mean?" is no use to someone across the room unless they can just answer it.
-        val more = if (handsFree && '?' in text) ({ if (showingResult) { hide(); openMic(MainActivity.ACTION_WAKE) } }) else ({})
+        val more = if (handsFree && '?' in text) ({ if (mine == turn && (showingResult || MainActivity.visible)) { hide(); openHome(MainActivity.ACTION_WAKE) } }) else ({})
         speak(text, handsFree, more)
     }
 
@@ -220,7 +231,7 @@ class Overlay(private val service: PhoneService) {
         }
     }
 
-    private fun openMic(action: String = MainActivity.ACTION_LISTEN) = service.startActivity(
+    private fun openHome(action: String = MainActivity.ACTION_LISTEN) = service.startActivity(
         Intent(service, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 
@@ -240,7 +251,7 @@ class Overlay(private val service: PhoneService) {
         status = label
     }
 
-    private fun showResult(text: String, summary: String) {
+    private fun showResult(text: String, summary: String, replies: Boolean) {
         val body = Look.column(service) {
             background = surface(28)
             setPadding(dp(20), dp(20), dp(12), dp(12))
@@ -259,7 +270,10 @@ class Overlay(private val service: PhoneService) {
                     addView(Look.text(service, summary, 13f, 480, Look.MUTED).apply { fontFeatureSettings = "tnum" }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                     addView(guarded(Look.pill(service, "Close") { hide() }))
                     addView(
-                        guarded(Look.pill(service, "Reply", solid = true) { hide(); openMic() }),
+                        guarded(
+                            if (replies) Look.pill(service, "See replies", solid = true) { hide(); openHome(Intent.ACTION_MAIN) }
+                            else Look.pill(service, "Reply", solid = true) { hide(); openHome() },
+                        ),
                         LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(8) },
                     )
                 },

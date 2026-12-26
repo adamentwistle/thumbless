@@ -108,6 +108,7 @@ class SettingsActivity : Activity() {
                 },
                 needed = MessageListener.instance != null && apps == 0,
             ) { setUpMessages() }
+            row("Catch me up", if (store.catchUp) "On. Ask “what did I miss?”" else "Off. Sums up what you missed when you ask") { setUpCatchUp() }
             row("Use from my computer", if (store.deskOn) "On" else "Off") { setUpDesk() }
         }
         column.put(
@@ -242,6 +243,19 @@ class SettingsActivity : Activity() {
                 runOnUiThread { view.setImageDrawable(icon) }
             }
         }
+    }
+
+    private fun setUpCatchUp() {
+        if (MessageListener.instance == null || store.messageApps.isEmpty()) return setUpMessages()
+        val sheet = Sheet(
+            this, "Catch me up",
+            "Ask “what did I miss?” to hear who needs an answer and what can wait, with replies ready to send.\n\n" +
+                "When you ask, messages you haven't seen go to ${store.providerName} to be summed up. If you ask about one person, their recent messages go too. Sign-in codes are hidden first. " +
+                "It only knows about messages that came in as notifications while Thumbless was running.",
+        )
+        if (store.catchUp) sheet.button("Done", Look.Kind.SOLID).button("Turn off", Look.Kind.DANGER) { store.catchUp = false; refresh() }
+        else sheet.button("Turn on", Look.Kind.SOLID) { store.catchUp = true; refresh() }.button("Not now")
+        sheet.show()
     }
 
     private fun setUpDesk() {

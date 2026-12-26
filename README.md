@@ -44,6 +44,7 @@ asks before it sends them. You stay on what you were doing.
 | | |
 |---|---|
 | **Answer people** | "Text Sam on WhatsApp that I'm running ten minutes late" |
+| **Catch up** | "What did I miss?" |
 | **Pass things on** | "Open the BBC homepage, copy the link and send it to Priya" |
 | **Look things up** | "Find the latest post on OpenAI's X profile and tell me what it says" |
 | **Change settings** | "Turn on the dark theme" |
@@ -123,6 +124,19 @@ until you say it. Android shows its microphone dot while it listens.
 It works best with **Better speech**, which lets you say the phrase and the command in one breath. To start it by holding the
 power button instead, make Thumbless your phone's assistant in the same part of Settings.
 
+## Catch me up
+
+Ask **"What did I miss?"** and Thumbless tells you who needs an answer and what can wait. It suggests a reply or two for each person
+waiting. Tap one and, after asking you, it goes out without opening the app. You can also ask *"What did Sam say?"*, or
+answer in your own words: *"Tell Sam I'm running late"*.
+
+| | |
+|---|---|
+| **What it reads** | Messages you haven't opened, cleared or answered, from the apps you picked under **Messages and reply alerts**. Asking about one person includes their recent messages you have seen |
+| **What it can't see** | Anything that didn't arrive as a notification while Thumbless was running, or was gone before it started |
+| **What leaves the phone** | Those messages go to your AI provider, only when you ask. It asks your permission the first time. It looks for sign-in codes and hides them first, but could miss one |
+| **If a message tries to give it orders** | Once a command has read your messages, all it can do is sum them up. It can't tap, open or send anything until you speak again |
+
 ## Use it from your computer
 
 Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
@@ -199,7 +213,7 @@ any other model that supports tools, but small ones often lose their way.
 | **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. Nothing is sent to it at other times. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
 | **Contacts** | Looked up on the phone. Only names that match your command are sent, never numbers. |
-| **Messages** | Only from apps you pick, and kept in memory only. |
+| **Messages** | Only from apps you pick, and kept in memory only. They go to your AI provider only if you allow **Catch me up** and ask for it, or when they are on screen during a command. |
 | **Passwords** | It refuses to type into password fields. |
 | **Your key** | Encrypted with Android's keystore. |
 
@@ -246,6 +260,7 @@ the released version first.
 | `Brain.kt` | Talks to Claude, OpenAI and OpenRouter |
 | `PhoneService.kt` | Reads the screen, taps, types and scrolls |
 | `Safety.kt`, `Spoken.kt` | Decide which presses need your OK, and what counts as yes |
+| `CatchUp.kt`, `Inbox.kt` | Which messages you missed, and what the model gets to see of them |
 | `Wake.kt` | Listens for "Hey Thumbless" |
 | `Routes.kt` | Saved routes, and matching names on screen |
 | `People.kt` | Works out who you could mean |

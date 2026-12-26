@@ -121,6 +121,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        visible = true
         PhoneService.instance?.overlay?.dismissResult()
         PhoneService.instance?.agent?.onLog = { runOnUiThread { if (!isDestroyed) refresh() } }
         refresh()
@@ -131,6 +132,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        visible = false
         PhoneService.instance?.agent?.onLog = null
         super.onPause()
     }
@@ -234,9 +236,10 @@ class MainActivity : Activity() {
         val log = PhoneService.instance?.agent?.log.orEmpty()
         showTop(log)
         val known = store.routes().asReversed().filter { it.say.isNotBlank() }
-        val now: Any = if (log.isEmpty()) greeting() to known.map { it.name to it.say } else log.size
+        val missed = if (MessageListener.instance == null) 0 else MessageListener.inbox.missed().size
+        val now: Any = if (log.isEmpty()) Triple(greeting(), missed, known.map { it.name to it.say }) else log.size to (log.last().answer == null)
         if (log.isEmpty()) {
-            if (now != shown) showGreeting(known)
+            if (now != shown) showGreeting(known, missed)
         } else {
             showLog(log, arrived = now != shown)
         }
@@ -278,13 +281,14 @@ class MainActivity : Activity() {
         else -> "Good evening."
     }
 
-    private fun showGreeting(known: List<Route>) {
+    private fun showGreeting(known: List<Route>, missed: Int) {
         middle.removeAllViews()
         middle.setPadding(dp(18), 0, dp(18), 0)
         val headline = Look.headline(this, "${greeting()}\nWhat shall I do?", if (wide) 52f else 42f)
 
         // What it has learned comes first, newest at the front, then ideas to fill the space.
-        val ideas = (known.map { Idea(R.drawable.ic_bolt, it.say, "${it.steps.size} steps, learned") } + IDEAS).take(4)
+        val news = if (missed == 0) emptyList() else listOf(Idea(R.drawable.ic_chat, "What did I miss?", if (missed == 1) "1 new message" else "$missed new messages", runs = true))
+        val ideas = (news + known.map { Idea(R.drawable.ic_bolt, it.say, "${it.steps.size} steps, learned") } + IDEAS).take(4)
         val cards = Look.column(this)
         cards.addView(
             LinearLayout(this).apply {
@@ -332,7 +336,8 @@ class MainActivity : Activity() {
         views.forEachIndexed { index, view -> Look.arrive(view, index + 2) }
     }
 
-    private class Idea(val icon: Int, val say: String, val note: String)
+    /** [runs] means there is nothing to fill in, so a tap does it straight away. */
+    private class Idea(val icon: Int, val say: String, val note: String, val runs: Boolean = false)
 
     /** The words to say, with the parts to change in colour. */
     private fun card(idea: Idea) = Look.column(this) {
@@ -340,7 +345,7 @@ class MainActivity : Activity() {
         setPadding(dp(16), dp(16), dp(14), dp(14))
         minimumHeight = dp(126)
         contentDescription = Look.sentence(idea.say).toString()
-        onPress { fill(idea.say) }
+        onPress { if (idea.runs) submit(idea.say, stay = true) else fill(idea.say) }
         addView(
             Look.text(context, Look.sentence(idea.say), 16f, 540).apply {
                 maxLines = 4
@@ -394,7 +399,8 @@ class MainActivity : Activity() {
             middle.put(block, if (index == 0) 0 else 34)
             if (arrived && index == log.lastIndex) Look.arrive(block)
         }
-        if (arrived || log.last().answer == null) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        // A long answer is read from its beginning.
+        if (arrived || log.last().answer == null) scroll.post { scroll.smoothScrollTo(0, middle.getChildAt(middle.childCount - 1)?.top?.minus(dp(16)) ?: 0) }
     }
 
     private fun working(exchange: Agent.Exchange) = LinearLayout(this).apply {
@@ -418,6 +424,7 @@ class MainActivity : Activity() {
                         defaultFocusHighlightEnabled = false
                     },
                 )
+                for (item in exchange.items) put(suggestion(item), 12)
                 val open = key in unfolded
                 val hasSteps = exchange.steps.isNotEmpty()
                 addView(
@@ -442,9 +449,33 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Someone waiting for an answer, with one or two ready to send. */
+    private fun suggestion(item: CatchUp.Item) = Look.column(this) {
+        background = Look.glass(context, 22)
+        setPadding(dp(16), dp(14), dp(10), dp(if (item.replies.isEmpty()) 16 else 10))
+        addView(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Look.text(context, item.message.chat, 16f, 570).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(Look.text(context, item.message.app, 13f, 480, Look.MUTED).apply { setPadding(dp(10), 0, dp(6), 0) })
+            },
+        )
+        if (item.gist.isNotEmpty()) put(Look.text(context, item.gist, 15f, 450, Look.MUTED).apply { setLineSpacing(0f, 1.2f); setPadding(0, 0, dp(6), 0) }, 4)
+        for (reply in if (item.sent == null) item.replies else listOfNotNull(item.sent)) put(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Look.text(context, "“$reply”", 15.5f, 480).apply { setLineSpacing(0f, 1.2f) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(10) })
+                if (item.sent != null) addView(Look.text(context, "Sent", 14f, 570, Look.SKY).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48); setPadding(0, 0, dp(8), 0) })
+                else addView(Look.pill(context, "Send") { PhoneService.instance?.agent?.send(item, reply) }.apply { contentDescription = "Send to ${item.message.chat}: $reply" })
+            },
+            8,
+        )
+    }
+
     private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
 
-    private fun submit(text: String) {
+    /** [stay] keeps this screen open, for something that is answered here and not in another app. */
+    private fun submit(text: String, stay: Boolean = false) {
         if (guest && text.isNotBlank()) return unlockThen { submit(text) }
         val service = PhoneService.instance
         when {
@@ -460,7 +491,7 @@ class MainActivity : Activity() {
                 stopListening()
                 service.agent.start(text.trim(), handsFree)
                 handsFree = false
-                moveTaskToBack(true)
+                if (!stay) moveTaskToBack(true)
             }
         }
     }
@@ -649,6 +680,10 @@ class MainActivity : Activity() {
         const val ACTION_FILL = "dev.agentphone.FILL"
 
         private var wokenAt = 0L
+
+        /** Whether the user is looking at it now. */
+        @Volatile var visible = false
+            private set
 
         private val IDEAS = listOf(
             Idea(R.drawable.ic_chat, "Text {someone} on WhatsApp: {message}", "Message"),

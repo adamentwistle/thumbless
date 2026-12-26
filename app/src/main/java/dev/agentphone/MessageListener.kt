@@ -16,6 +16,7 @@ class MessageListener : NotificationListenerService() {
     override fun onListenerConnected() {
         store = Store(this)
         instance = this
+        if (since == 0L) since = System.currentTimeMillis()
         // Already-showing messages are worth listing, but are not news.
         activeNotifications?.forEach { read(it, isNews = false) }
     }
@@ -25,6 +26,11 @@ class MessageListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(posted: StatusBarNotification) = read(posted, isNews = true)
+
+    /** Opened, swiped away, or read on another device: either way the user knows about it. */
+    override fun onNotificationRemoved(removed: StatusBarNotification, ranking: RankingMap, reason: Int) {
+        if (reason in HANDLED) inbox.markSeen(removed.key)
+    }
 
     private fun read(posted: StatusBarNotification, isNews: Boolean) {
         if (posted.packageName !in store.messageApps) return
@@ -78,6 +84,23 @@ class MessageListener : NotificationListenerService() {
             private set
 
         val inbox = Inbox()
+
+        /** When it began keeping messages. Before that it only knows what was still in the notifications. */
+        @Volatile var since = 0L
+            private set
+
+        private val HANDLED = setOf(REASON_CLICK, REASON_CANCEL, REASON_CANCEL_ALL, REASON_APP_CANCEL, REASON_APP_CANCEL_ALL, REASON_GROUP_SUMMARY_CANCELED)
+
+        fun canReply(chatKey: String) = replies.containsKey(chatKey)
+
+        /** The apps being read, by name, or an explanation of what is missing. */
+        fun reading(): List<String> {
+            val listener = instance ?: throw ToolError("Reading messages needs notification access. The user can turn it on in Thumbless, under Settings > Messages and reply alerts.")
+            return listener.store.messageApps.map(listener::appName).ifEmpty {
+                throw ToolError("No messaging apps are picked yet. The user can pick them in Thumbless, under Settings > Messages and reply alerts.")
+            }
+        }
+
         private val replies = ConcurrentHashMap<String, Notification.Action>()
         private val watches = ConcurrentHashMap<String, Long>()
 
@@ -145,6 +168,7 @@ class MessageListener : NotificationListenerService() {
                 replies.remove(message.chatKey)
                 throw ToolError("That notification has expired. Use run_command to answer in the app itself.")
             }
+            inbox.markSeen(message.chatKey)
             return message
         }
     }

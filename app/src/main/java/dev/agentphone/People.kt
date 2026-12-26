@@ -60,5 +60,5 @@ object People {
     /** Words in ordinary commands that are also in plenty of contact lists ("Home", "Work", "The Garage"). */
     private val COMMON = ("a an and are at be by can do for from go has he her him his home i in is it me message messages my new no not of off on open or " +
         "our out phone please say saying send set she so tell text that the their them then they this to turn up us was we what when where which " +
-        "who with work you your whatsapp slack google call email link page app share").split(" ").toSet()
+        "who with work miss missed catch did new unread you your whatsapp slack google call email link page app share").split(" ").toSet()
 }

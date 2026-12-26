@@ -15,13 +15,33 @@ class Inbox {
     /** Notifications repeat earlier messages every time they update, so repeats are dropped. */
     fun add(chatKey: String, app: String, chat: String, sender: String, text: String, time: Long, mine: Boolean): Message? =
         synchronized(lock) {
-            if (messages.any { it.chatKey == chatKey && it.text == text && it.mine == mine && it.time == time }) return null
+            messages.firstOrNull { it.chatKey == chatKey && it.text == text && it.mine == mine && it.time == time }?.let {
+                seen -= it.id // It is in a notification again, so the app still counts it as unread.
+                return null
+            }
             val message = Message(nextId++, chatKey, app, chat, sender, text, time, mine)
             messages.addLast(message)
-            if (messages.size > 200) messages.removeFirst()
+            if (messages.size > 200) messages.removeFirst().let { seen -= it.id; told -= it.id }
             lock.notifyAll()
             message
         }
+
+    /** Messages the user has opened, cleared or answered. */
+    private val seen = mutableSetOf<Int>()
+
+    /** Messages already included in a summary. */
+    private val told = mutableSetOf<Int>()
+
+    fun markSeen(chatKey: String) = synchronized(lock) { messages.forEach { if (it.chatKey == chatKey) seen += it.id } }
+
+    fun markTold(ids: Collection<Int>) = synchronized(lock) { told += ids }
+
+    fun missed(): List<Message> = synchronized(lock) { CatchUp.missed(messages.toList(), seen) }
+
+    fun gather(person: String?, canReply: (String) -> Boolean) = synchronized(lock) { CatchUp.gather(messages.toList(), seen, told, person, canReply) }
+
+    /** Whether someone has written in that chat since [message]. */
+    fun movedOn(message: Message) = synchronized(lock) { messages.any { it.chatKey == message.chatKey && !it.mine && it.id > message.id } }
 
     fun find(id: Int): Message? = synchronized(lock) { messages.firstOrNull { it.id == id } }
 
