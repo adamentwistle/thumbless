@@ -278,7 +278,7 @@ redistribute**. The [licence](LICENSE) has the full terms.
 ## Thanks
 
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs the on-phone speech, with Parakeet TDT 0.6B v2 (CC BY 4.0) for
-hearing, a Zipformer keyword model (Apache 2.0) for the wake phrase, and Supertonic 3 (OpenRAIL-M, which has use restrictions) for speaking. The typeface is
+hearing, a Zipformer keyword model (Apache 2.0) for the wake phrase, and Supertonic 3 (OpenRAIL-M, which has use restrictions) for speaking. The app downloads them from [our own unchanged copies](https://github.com/adamentwistle/thumbless/releases/tag/speech-1). The typeface is
 [Hanken Grotesk](app/licenses/HankenGrotesk-OFL.txt) (SIL Open Font License).
 
 <p align="center"><br><img src="assets/icon.svg" width="56" alt=""><br><sub>Four fingers. No thumbs needed.</sub></p>

@@ -44,18 +44,19 @@ import kotlin.math.sqrt
 /** Speech models that run on the phone itself: fetched once, then used with no internet and no Google. */
 object SpeechPack {
     private const val TAG = "AgentPhone"
-    private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+    /** Our own copies, because the originals can be replaced without warning and then fail their checksums. */
+    private const val BASE = "https://github.com/adamentwistle/thumbless/releases/download/speech-1"
     const val SIZE = "610 MB"
 
-    internal class Part(val folder: String, val path: String, val sha256: String)
+    internal class Part(val folder: String, val file: String, val sha256: String)
 
     private val PARTS = listOf(
-        Part("hear", "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"),
-        Part("speak", "tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2", "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"),
-        Part("notice", "asr-models/silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
+        Part("hear", "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"),
+        Part("speak", "sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2", "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"),
+        Part("notice", "silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
     )
 
-    private val WAKE = Part("wake", "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2", "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a")
+    private val WAKE = Part("wake", "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2", "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a")
     const val WAKE_SIZE = "18 MB"
 
     /** The two downloads run side by side, so the small one never waits for the big one. */
@@ -124,7 +125,7 @@ object SpeechPack {
                 if (sha256(file) != part.sha256) throw IOException("A download arrived damaged.")
                 progress = "Unpacking $step"
                 val temporary = File(home(context), "${part.folder}.new").apply { deleteRecursively(); mkdirs() }
-                if (part.path.endsWith(".tar.bz2")) unpack(file, temporary) { cancelled } else file.copyTo(File(temporary, "model.onnx"))
+                if (part.file.endsWith(".tar.bz2")) unpack(file, temporary) { cancelled } else file.copyTo(File(temporary, "model.onnx"))
                 if (!temporary.renameTo(File(home(context), part.folder))) throw IOException("Could not save the files.")
             } finally {
                 file.delete()
@@ -161,7 +162,7 @@ object SpeechPack {
         /** True once the whole file is here. An IOException is worth another try; anything else is not. */
         private fun receive(context: Context, part: Part, file: File, step: String): Boolean {
             val had = file.length()
-            val request = Request.Builder().url("$BASE/${part.path}")
+            val request = Request.Builder().url("$BASE/${part.file}")
             if (had > 0) request.header("Range", "bytes=$had-")
             val call = client.newCall(request.build()).also { call = it }
             call.execute().use { response ->
@@ -199,7 +200,7 @@ object SpeechPack {
 
     private val client by lazy { OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
 
-    private fun partial(context: Context, part: Part) = File(home(context).apply { mkdirs() }, part.path.substringAfterLast('/') + ".part")
+    private fun partial(context: Context, part: Part) = File(home(context).apply { mkdirs() }, part.file + ".part")
 
     /** Looks past a VPN at what is carrying it. */
     private fun onWifi(context: Context): Boolean {
@@ -503,10 +504,15 @@ class LocalVoice(private val context: Context) {
         val output = synchronized(this) {
             if (mine != turn) return
             track ?: AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setBufferSizeInBytes(rate * 4 * 30) // Room for half a minute, so writing never waits on playing.
-                .build().also { it.play(); track = it }
+                .build().also {
+                    // Otherwise Android stays silent until the whole half minute is full, which a normal answer never manages.
+                    it.setStartThresholdInFrames(rate / 10)
+                    it.play()
+                    track = it
+                }
         }
         try {
             output.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
