@@ -94,14 +94,14 @@ class Overlay(private val service: PhoneService) {
     @Synchronized fun answer(id: Int, yes: Boolean): Boolean =
         id == questionId && waiting?.complete(if (yes) Spoken.Yes else Spoken.No) == true
 
-    /** Null means nobody answered within [seconds]. [remote] lets it be answered from elsewhere too. */
-    fun ask(title: String, detail: String, yes: String, seconds: Long?, remote: Boolean = true): Spoken? {
+    /** Null means nobody answered within [seconds]. [remote] lets it be answered from elsewhere too. [code] is shown large, to compare with another screen. */
+    fun ask(title: String, detail: String, yes: String, seconds: Long?, remote: Boolean = true, code: String = ""): Spoken? {
         val answer = CompletableFuture<Spoken>()
         val handsFree = remote && service.agent.handsFree
         if (remote) synchronized(this) { questionId++; waiting = answer }
         val whole = if (detail.isEmpty()) title else "$title\n\n$detail"
         question = whole
-        main.post { showQuestion(title, detail, yes, handsFree) { answer.complete(if (it) Spoken.Yes else Spoken.No) } }
+        main.post { showQuestion(title, detail, yes, handsFree, code) { answer.complete(if (it) Spoken.Yes else Spoken.No) } }
         if (remote) Questions.show(service, questionId, title, detail, yes)
         speak(if (detail.isEmpty()) title else "$title $detail", handsFree) { if (handsFree && !answer.isDone) hearAnswer(answer, tries = 3) }
         try {
@@ -286,7 +286,7 @@ class Overlay(private val service: PhoneService) {
         body.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
 
-    private fun showQuestion(title: String, detail: String, yes: String, handsFree: Boolean, answer: (Boolean) -> Unit) {
+    private fun showQuestion(title: String, detail: String, yes: String, handsFree: Boolean, code: String, answer: (Boolean) -> Unit) {
         val body = Look.column(service) {
             background = surface(32)
             setPadding(dp(22), dp(24), dp(22), dp(20))
@@ -304,6 +304,7 @@ class Overlay(private val service: PhoneService) {
                     16,
                 )
             }
+            if (code.isNotEmpty()) put(Look.text(service, code, 34f, 640).apply { letterSpacing = 0.16f; fontFeatureSettings = "tnum"; maxLines = 1 }, 18)
             if (handsFree) put(Look.body(service, "Say yes, no, or what to change."), 14)
             put(
                 LinearLayout(service).apply {

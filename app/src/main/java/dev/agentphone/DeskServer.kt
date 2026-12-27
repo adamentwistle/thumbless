@@ -124,8 +124,8 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
             lastAsked = now
             val answer = phone.overlay.ask(
                 "Let this computer in?",
-                "A computer on your Tailscale network wants to read your messages and control this phone. If it runs Fingerless, this phone will be able to use it too. Only allow it if its code is ${code(hash)}.",
-                "Allow", 25, remote = false,
+                "A computer on your Tailscale network wants to read your messages and control this phone. If it runs Fingerless, this phone will be able to use it too. Only allow it if it shows this same code.",
+                "Allow", PAIRING_SECONDS, remote = false, code = code(hash),
             )
             lastAsked = System.currentTimeMillis()
             if (answer == Spoken.Yes) store.pairedKeys += hash
@@ -257,6 +257,9 @@ class DeskServer(private val phone: PhoneService, private val store: Store) {
 
         fun hash(token: String): String =
             MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        /** Long enough to compare the codes, and less than the 70 seconds Fingerless waits. */
+        private const val PAIRING_SECONDS = 60L
 
         /** What both the phone and the computer can show, so the user knows they match. */
         fun code(hash: String) = hash.take(6).uppercase()
