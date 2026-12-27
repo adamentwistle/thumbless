@@ -1,9 +1,14 @@
 package dev.agentphone
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
+import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.util.Log
 
 /**
@@ -44,6 +49,55 @@ object People {
             while (rows.moveToNext()) rows.getString(0)?.let { found += it }
         }
         return found
+    }
+
+    class Number(val contact: Long, val digits: String, val mobile: Boolean, val preferred: Boolean)
+
+    /**
+     * Opens a chat with exactly this contact, with the words already in the box. It sends nothing. The number
+     * goes to the app and not to the model.
+     */
+    fun write(context: Context, name: String, app: String, text: String) {
+        if (!allowed(context)) throw ToolError("Thumbless can't see the contacts. Open the app and find the chat there.")
+        val intent = when (app) {
+            "texts" -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", one(numbers(context, name), name).digits, null)).putExtra("sms_body", text)
+            "whatsapp" -> Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send").buildUpon().appendQueryParameter("phone", one(onWhatsApp(context, name), name).digits).appendQueryParameter("text", text).build())
+                .setPackage("com.whatsapp")
+            else -> throw ToolError("app must be texts or whatsapp.")
+        }
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        } catch (e: ActivityNotFoundException) {
+            throw ToolError("That app can't be opened this way. Open it and find the chat there.")
+        }
+    }
+
+    /** The number that is plainly meant. Two people, or two numbers and no telling which, is not for us to settle. */
+    fun one(found: List<Number>, name: String): Number {
+        if (found.isEmpty()) throw ToolError("There is no number for exactly “$name” there. Open the app and look for them.")
+        if (found.distinctBy { it.contact }.size > 1) throw ToolError("Two contacts are called “$name”. Open the app and check which one is meant.")
+        val numbers = found.sortedByDescending { it.digits.length }.distinctBy { it.digits.filter(Char::isDigit).takeLast(9) }
+        return numbers.singleOrNull() ?: numbers.singleOrNull { it.preferred } ?: numbers.singleOrNull { it.mobile }
+            ?: throw ToolError("“$name” has several numbers. Open the app and use the chat that is already there.")
+    }
+
+    private fun numbers(context: Context, name: String): List<Number> = rows(
+        context, Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.IS_SUPER_PRIMARY, Phone.DISPLAY_NAME_PRIMARY), null, name,
+    ) { Number(it.getLong(0), it.getString(1).orEmpty(), it.getInt(2) == Phone.TYPE_MOBILE, it.getInt(3) != 0) }
+
+    /** WhatsApp marks the contacts that use it, with their number as it knows it. */
+    private fun onWhatsApp(context: Context, name: String): List<Number> = rows(
+        context, ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DATA1, ContactsContract.Data.MIMETYPE, ContactsContract.Data.IS_SUPER_PRIMARY, ContactsContract.Data.DISPLAY_NAME_PRIMARY),
+        "vnd.android.cursor.item/vnd.com.whatsapp.profile", name,
+    ) { Number(it.getLong(0), it.getString(1).orEmpty().substringBefore('@').filter(Char::isDigit), mobile = false, preferred = false) }
+
+    private fun rows(context: Context, from: Uri, columns: Array<String>, kind: String?, name: String, read: (Cursor) -> Number): List<Number> {
+        val found = mutableListOf<Number>()
+        val only = if (kind == null) null else "${ContactsContract.Data.MIMETYPE} = ?"
+        context.contentResolver.query(from, columns, only, kind?.let { arrayOf(it) }, null)?.use { rows ->
+            while (rows.moveToNext()) if (rows.getString(4)?.trim().equals(name.trim(), ignoreCase = true)) found += read(rows)
+        }
+        return found.filter { it.digits.isNotEmpty() }
     }
 
     private fun words(text: String) = Regex("[\\p{L}\\p{N}'’-]+").findAll(text).map { it.value.lowercase().removeSuffix("'s").removeSuffix("’s") }.toList()

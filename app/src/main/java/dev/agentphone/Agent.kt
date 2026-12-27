@@ -180,7 +180,27 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     /** Time spent on questions to the user, which shouldn't count as the agent being slow. */
     private var waited = 0L
 
-    private fun connect(key: String, model: String) = Brain.open(store.provider, store.server, key, model)
+    /** Kept between commands: connecting and getting the client going takes most of a second. */
+    private var brain: Brain? = null
+    private var brainFor = emptyList<Any?>()
+    @Volatile private var readiedAt = 0L
+
+    @Synchronized
+    private fun connect(key: String, model: String): Brain {
+        val wanted = listOf(store.provider, store.server, key, model)
+        brain?.takeIf { brainFor == wanted }?.let { return it }
+        brain?.close()
+        return Brain.open(store.provider, store.server, key, model).also { brain = it; brainFor = wanted }
+    }
+
+    /** A command is probably on its way, so connect now. */
+    fun getReady() {
+        val key = store.apiKey ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (busy || (readiedAt != 0L && now - readiedAt < 4 * 60_000)) return // An unused connection is kept for five minutes.
+        readiedAt = now
+        kotlin.concurrent.thread(name = "get ready") { connect(key, store.model).getReady() }
+    }
 
     /** Runs after the user has their answer, so it costs them no time. A new command interrupts it. */
     private fun learnRoute() {
@@ -189,7 +209,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val ask = Turn.User(
             listOf(
                     "That command is finished. Now call save_route once, so the same kind of command is quicker next time. Write the " +
-                        "most direct way, leaving out wrong turns, one-off welcome screens and waits. Put {blanks} where a name, address or text would change. " +
+                        "most direct way, leaving out wrong turns, one-off welcome screens and waits. Put {blanks} where a name, address or text would change, and {on or off} as the value of a switch. " +
                         "Name things exactly as the screen showed them, using only the part before the first |, and add the id when there was one. " +
                         "In a route, open_app always opens the app's first screen, so include every tap from there. " +
                         "Include the final send or confirm press. If a saved route with the same purpose exists, reuse its name." +
@@ -204,7 +224,6 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             // Only a shortcut for next time, so failing is harmless.
             Log.i(TAG, "No route saved: ${e.message}")
         } finally {
-            brain.close()
             Thread.interrupted()
         }
     }
@@ -245,10 +264,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val began = SystemClock.elapsedRealtime()
         // Two devices handing the same command back and forth would never end.
         computer = if (fromComputer) null else store.computer()
-        val tools = if (computer == null) TOOLS else TOOLS + USE_COMPUTER
+        val tools = if (computer == null) TOOLS else TOOLS_WITH_COMPUTER
         val brain = connect(key, model)
         try {
-            Thread.sleep(500) // Let our own window get out of the way.
+            phone.stepBack()
             val since = news.also { news = "" }
             history += Turn.User(
                 listOfNotNull(
@@ -298,8 +317,6 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             // The history may now end mid-step, which the API would reject next time.
             history.clear()
             throw e
-        } finally {
-            brain.close()
         }
     }
 
@@ -336,21 +353,33 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 return Result(call.id, "", jpeg = phone.screenshot().jpeg)
             }
             val note = act(call.name, input)
-            if (call.name in QUIET) {
-                return Result(call.id, if (showScreen && afterOthers) "$note\nScreen now:\n${screen()}" else note)
-            }
+            if (call.name in QUIET) return if (showScreen && afterOthers) seen(call, note) else Result(call.id, note)
             if (call.name != "run_steps") actions++
-            phone.settle()
-            if (input.flag("commits")) phone.settle() // Give "Sending…" time to become "Sent".
-            return Result(call.id, if (showScreen) "$note\nScreen now:\n${screen()}" else note)
+            when {
+                input.flag("commits") -> phone.settleSent()
+                call.name == "write_message" -> phone.settleTyped(input.text("text"))
+                else -> phone.settle()
+            }
+            return if (showScreen) seen(call, note) else Result(call.id, note)
         } catch (e: ToolError) {
             Log.i(TAG, "${call.name} failed: ${e.message}")
-            return Result(call.id, "${e.message}\nScreen now:\n${screen()}", failed = true)
+            return seen(call, e.message.orEmpty(), failed = true)
         } catch (e: RuntimeException) {
             // One step going wrong shouldn't end the whole command. The model can try another way.
             Log.e(TAG, "${call.name} broke", e)
-            return Result(call.id, "That step hit a fault in the phone app: ${e.message}. Try another way.\nScreen now:\n${screen()}", failed = true)
+            return seen(call, "That step hit a fault in the phone app: ${e.message}. Try another way.", failed = true)
         }
+    }
+
+    /** What happened and what the screen shows now, with a picture if it can't be read, since that would be asked for next. */
+    private fun seen(call: Call, note: String, failed: Boolean = false): Result {
+        val text = "$note\nScreen now:\n${screen()}"
+        val jpeg = if (!phone.blind) null else try {
+            phone.screenshot().jpeg
+        } catch (e: ToolError) {
+            null
+        }
+        return Result(call.id, if (jpeg == null) text else "$text\nHere is a picture of it, for tap_at.", failed, jpeg)
     }
 
     private fun tapping(target: PhoneService.Element) =
@@ -371,7 +400,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     private fun act(tool: String, input: Input): String {
         if (phone.locked) throw ToolError("The phone is locked. Ask the user to unlock it.")
-        val leavingApp = tool in setOf("open_app", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
+        val leavingApp = tool in setOf("open_app", "open_settings", "control", "write_message", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
         if (!leavingApp && phone.currentPackage() == phone.packageName) {
             throw ToolError("You can't operate the agent's own app. Open another app.")
         }
@@ -379,6 +408,20 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "open_app" -> {
                 show("Opening ${input.text("name")}")
                 phone.openApp(input.text("name"))
+            }
+            "open_settings" -> {
+                show("Opening settings")
+                if (!Direct.openSettings(phone, input.text("page"))) return "This phone doesn't have that page by itself, so this is the front of Settings."
+            }
+            "write_message" -> {
+                show("Writing to ${input.text("person")}")
+                People.write(phone, input.text("person"), input.text("app"), input.text("text"))
+                return "Their chat was opened with the text in the box. It is not sent. Check both, then press send."
+            }
+            "control" -> {
+                val what = input.text("what")
+                show(when (what) { "timer" -> "Setting a timer"; "alarm" -> "Setting an alarm"; "torch" -> "Switching the torch"; "volume" -> "Changing the volume"; else -> "Controlling playback" })
+                return Direct.control(phone, what, input.text("value"), input.optional("label"))
             }
             "open_url" -> {
                 show("Opening ${input.text("url")}")
@@ -478,6 +521,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 show(
                     when (step.action) {
                         "open_app", "open_url" -> "Opening ${step.value}"
+                        "open_settings" -> "Opening settings"
                         "tap", "long_press" -> tapping(target!!)
                         "type" -> "Typing"
                         "paste" -> "Pasting"
@@ -489,11 +533,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 )
                 when (step.action) {
                     "open_app" -> phone.openApp(step.value.ifEmpty { step.target }, fromStart = true)
+                    "open_settings" -> Direct.openSettings(phone, step.value.ifEmpty { step.target })
                     "open_url" -> phone.openUrl(step.value.ifEmpty { step.target })
                     "tap" -> {
-                        // A saved route can't know which way a switch was left, so say what it did.
-                        if (target!!.node.isCheckable) switched += "The switch “${step.target}” was ${if (target.node.isChecked) "on" else "off"} before that tap. If that was already right, tap it again."
-                        phone.tap(target, long = false)
+                        val on = if (target!!.node.isCheckable) target.node.isChecked else null
+                        if (on != null && step.leavesAlone(on)) {
+                            switched += "The switch “${step.target}” was already ${step.value}, so it was left alone."
+                        } else {
+                            // Without a value there is no telling which way it should go, so say what was done.
+                            if (on != null) switched += if (step.value.isEmpty()) "The switch “${step.target}” was ${if (on) "on" else "off"} before that tap. If that was already right, tap it again." else "The switch “${step.target}” is now ${step.value}."
+                            phone.tap(target, long = false)
+                        }
                     }
                     "long_press" -> phone.tap(target!!, long = true)
                     "type" -> phone.type(target!!, step.value)
@@ -731,7 +781,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
         /** Tools that don't touch the screen, so there is nothing new to look at. */
-        private val QUIET = setOf("alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
+        private val QUIET = setOf("control", "alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
 
         private val READING = setOf("read_messages", "sum_up")
 
@@ -741,7 +791,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val SYSTEM = """
             You operate the user's Android phone for them. They gave a command by voice or text; carry it out using the tools, then finish with one or two short sentences, which are read aloud.
 
-            After every action you get the new screen as text. Each element has a number, which is only valid for the latest screen. If the text does not show what you need, use look for a picture.
+            For timers, alarms, the torch, volume and playback use control, and for anything in the phone's settings begin with open_settings: both are far quicker than finding the way through apps.
+
+            After every action you get the new screen as text, once it has stopped changing. Each element has a number, which is only valid for the latest screen. If the text does not show what you need, use look for a picture.
 
             Speech recognition makes mistakes, especially with names. If a contact or app name is close to only one real match, use that match. If several people could be meant, stop and ask which one. A list usually continues below the screen, so one match on screen does not mean there is only one: unless you were told who is in the contacts, search for the name before choosing. An open chat with one Sam does not settle which Sam is meant. Before sending a message, check the chat that is open belongs to the right person.
 
@@ -751,7 +803,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
             Do exactly what was asked and nothing extra. Set commits to true on any press that sends, posts, pays, orders, deletes, calls or otherwise can't be undone; the phone then asks the user, so don't ask in words first. Leave passwords, PINs and payment details to the user.
 
-            If you are told that a chat can be answered directly, use reply_message for it: it is quicker and leaves the user's screen alone. Otherwise open the app.
+            If you are told that a chat can be answered directly, use reply_message for it: it is quicker and leaves the user's screen alone. Otherwise, to text a contact or message them on WhatsApp, use write_message, which is far quicker than finding the chat, even when a saved route does the same. For other apps, or if it fails, open the app.
 
             When the user asks what they missed, to be caught up, or what someone wrote, use read_messages instead of opening apps, then finish with sum_up. $CATCH_UP In the commands after a summary, a name or word that sounds like someone in it most likely means them (“tell family” for Sam Lee): use reply_message with that chat, since the phone checks with the user before it sends.
 
@@ -792,7 +844,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     "target" to string("For tap, long_press, type, paste and enter: the element's text on screen, only the part before any |"),
                     "id" to string("The element's id, if the screen showed one"),
                     "commits" to commits,
-                    "value" to string("open_app: app name. open_url: address. type: the text. scroll: direction. press: back, home, recents or notifications. wait: seconds"),
+                    "value" to string("open_app: app name. open_settings: page. open_url: address. type: the text. scroll: direction. tap: on or off when the target is a switch, so it ends up that way and is left alone if it already is. press: back, home, recents or notifications. wait: seconds"),
                 ),
                 "required" to listOf("action"),
             ),
@@ -825,6 +877,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
             tool("save_route", "Save how to do a kind of command. Only call this when asked to.", mapOf("name" to string("Short name, e.g. whatsapp_send_message"), "purpose" to string("What it does, in 2 to 5 words without personal details, e.g. Send a WhatsApp message"), "say" to string("How the user would ask for it, with the same {blanks}, e.g. Text {person} on WhatsApp: {message}"), "steps" to steps)),
             tool("open_app", "Open an installed app by its name. If nothing matches, the error lists what is installed.", mapOf("name" to string("App name, e.g. WhatsApp"))),
+            tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()))),
+            tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named")), listOf("what", "value")),
+            tool("write_message", "Open a contact's chat with a message already typed in it. Sends nothing: you then press send.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "app" to string("Which app. texts is for SMS and RCS", "texts", "whatsapp"), "text" to string("The message, exactly as it should be sent"))),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),
             tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits)),
             tool("long_press", "Press and hold an element.", mapOf("element" to element, "commits" to commits)),
@@ -857,5 +912,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("alert_on_reply", "Tell the user when a person next writes to them, in any of their messaging apps, within 12 hours.", mapOf("person" to string("Their name exactly as the chat shows it"))),
             tool("remember", "Save a short navigation tip for an app, shown to you next time it is used.", mapOf("app_package" to string("Package name shown in the screen heading"), "lesson" to string("The route that worked, in one sentence"))),
         )
+
+        private val TOOLS_WITH_COMPUTER = TOOLS + USE_COMPUTER
     }
 }

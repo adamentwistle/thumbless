@@ -65,6 +65,9 @@ class BrainError(message: String) : Exception(message)
 interface Brain : AutoCloseable {
     fun next(system: String, tools: List<Tool>, turns: List<Turn>): Reply
 
+    /** Connects ahead of time, so the first command doesn't wait for that too. Never throws. */
+    fun getReady()
+
     companion object {
         const val MAX_TOKENS = 8000
         val PATIENCE: Duration = Duration.ofSeconds(60) // Better to try again than leave the user waiting.
@@ -83,6 +86,18 @@ interface Brain : AutoCloseable {
 class ClaudeBrain(key: String, private val server: String?, private val model: String) : Brain {
     private val client = AnthropicOkHttpClient.builder().apiKey(key).timeout(Brain.PATIENCE).apply { server?.let { baseUrl(it) } }.build()
 
+    override fun getReady() {
+        try {
+            client.models().retrieve(model)
+        } catch (e: AnthropicException) {
+            // The answer doesn't matter, only that there is a connection now.
+        }
+    }
+
+    /** The tools in the client's own form. They stay the same all through a command. */
+    private var known: Pair<List<Tool>, List<BetaToolUnion>>? = null
+    private fun converted(tools: List<Tool>) = known?.takeIf { it.first === tools }?.second ?: tools.map(::tool).also { known = tools to it }
+
     override fun next(system: String, tools: List<Tool>, turns: List<Turn>): Reply {
         val request = MessageCreateParams.builder()
             .model(model)
@@ -90,7 +105,7 @@ class ClaudeBrain(key: String, private val server: String?, private val model: S
             .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.LOW).build())
             .system(system)
             .cacheControl(BetaCacheControlEphemeral.builder().build())
-            .tools(tools.map(::tool))
+            .tools(converted(tools))
             .fallbacksDefault()
             .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
             .messages(turns.map(::message))
@@ -135,7 +150,9 @@ class ClaudeBrain(key: String, private val server: String?, private val model: S
         if (result.jpeg == null) return out.isError(result.failed).content(result.text).build()
         val source = BetaBase64ImageSource.builder()
             .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG).data(Base64.encodeToString(result.jpeg, Base64.NO_WRAP)).build()
-        return out.contentOfBlocks(listOf(BetaToolResultBlockParam.Content.Block.ofImage(BetaImageBlockParam.builder().source(source).build()))).build()
+        val picture = BetaToolResultBlockParam.Content.Block.ofImage(BetaImageBlockParam.builder().source(source).build())
+        val words = if (result.text.isEmpty()) null else BetaToolResultBlockParam.Content.Block.ofText(BetaTextBlockParam.builder().text(result.text).build())
+        return out.isError(result.failed).contentOfBlocks(listOfNotNull(words, picture)).build()
     }
 
     private fun explain(e: AnthropicException): String {
@@ -161,6 +178,14 @@ class ResponsesBrain(private val who: String, private val address: String, priva
 
     /** Older models refuse to be told how hard to think. Found out by asking. */
     private var canReason = true
+
+    override fun getReady() {
+        try {
+            http.newCall(Request.Builder().url(address).head().build()).execute().close()
+        } catch (e: IOException) {
+            // The answer doesn't matter, only that there is a connection now.
+        }
+    }
 
     override fun next(system: String, tools: List<Tool>, turns: List<Turn>): Reply {
         repeat(3) { attempt ->
@@ -230,7 +255,7 @@ class ResponsesBrain(private val who: String, private val address: String, priva
                 is Turn.User -> user(turn.parts.map { JSONObject().put("type", "input_text").put("text", it) })
                 is Turn.Results -> {
                     for (result in turn.results) {
-                        val text = if (result.jpeg != null) "The picture follows." else if (result.failed) "FAILED: ${result.text}" else result.text
+                        val text = (if (result.failed) "FAILED: " else "") + result.text + if (result.jpeg != null) "\nThe picture follows." else ""
                         put(JSONObject().put("type", "function_call_output").put("call_id", result.id).put("output", text))
                     }
                     // Not every model accepts a picture inside a tool's result, but they all accept one from the user.

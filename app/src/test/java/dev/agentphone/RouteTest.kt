@@ -1,7 +1,9 @@
 package dev.agentphone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteTest {
@@ -11,6 +13,14 @@ class RouteTest {
         val chats = listOf(c("Bob | Nadia says hi | 22:11"), c("Nadia Z | see you | 21:00"), c("Search"))
         assertEquals(1, Targets.pick(chats, "nadia", "", false))
         assertNull(Targets.pick(chats, "says", "", false))
+    }
+
+    @Test fun aSwitchThatIsRightIsLeftAlone() {
+        assertTrue(Step("tap", "Dark theme", value = "on").leavesAlone(true))
+        assertTrue(Step("tap", "Dark theme", value = "Off ").leavesAlone(false))
+        assertFalse(Step("tap", "Dark theme", value = "on").leavesAlone(false))
+        assertFalse(Step("tap", "Dark theme").leavesAlone(true))
+        assertFalse(Step("tap", "Dark theme").leavesAlone(false))
     }
 
     @Test fun refusesToGuess() {

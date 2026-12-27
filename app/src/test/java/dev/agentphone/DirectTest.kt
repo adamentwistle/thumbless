@@ -1,0 +1,31 @@
+package dev.agentphone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DirectTest {
+    @Test fun volumeTakesAPercentageOrADirection() {
+        assertEquals(0, Direct.level("0", 5, 15))
+        assertEquals(5, Direct.level("30%", 9, 15))
+        assertEquals(15, Direct.level("100", 0, 15))
+        assertEquals(7, Direct.level("up", 5, 15))
+        assertEquals(15, Direct.level("up", 14, 15))
+        assertEquals(0, Direct.level("Down", 1, 15))
+        assertEquals(0, Direct.level("mute", 9, 15))
+    }
+
+    @Test fun aLittleIsNeverSilence() = assertEquals(1, Direct.level("2", 9, 15))
+
+    @Test fun nonsenseIsRefused() {
+        for (value in listOf("", "loud", "101", "-5")) assertThrows(ToolError::class.java) { Direct.level(value, 5, 15) }
+        assertThrows(ToolError::class.java) { Direct.onOff("maybe") }
+    }
+
+    @Test fun switches() {
+        assertTrue(Direct.onOff("On"))
+        assertFalse(Direct.onOff(" off"))
+    }
+}

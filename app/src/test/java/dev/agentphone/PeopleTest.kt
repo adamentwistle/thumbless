@@ -1,6 +1,7 @@
 package dev.agentphone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,6 +17,24 @@ class PeopleTest {
     @Test fun aFullNameSettlesIt() {
         assertEquals(listOf(listOf("Sam Lee")), find("Text Sam Lee hello").values.toList())
         assertEquals(mapOf("nadia" to listOf("Nadia Karim 🌹")), find("tell nadia I'll be home in 10"))
+    }
+
+    private fun number(contact: Long, digits: String, mobile: Boolean = false, preferred: Boolean = false) = People.Number(contact, digits, mobile, preferred)
+
+    @Test fun picksTheNumberThatIsPlainlyMeant() {
+        assertEquals("07700900123", People.one(listOf(number(1, "07700900123")), "Sam").digits)
+        // The same number twice, saved two ways.
+        assertEquals("+447700900123", People.one(listOf(number(1, "07700 900123"), number(1, "+447700900123")), "Sam").digits)
+        assertEquals("07700900123", People.one(listOf(number(1, "02079460000"), number(1, "07700900123", mobile = true)), "Sam").digits)
+        assertEquals("02079460000", People.one(listOf(number(1, "02079460000", preferred = true), number(1, "07700900123", mobile = true)), "Sam").digits)
+    }
+
+    @Test fun neverGuessesWhoOrWhichNumber() {
+        for (found in listOf(
+            emptyList(),
+            listOf(number(1, "07700900123"), number(2, "07700900456")),
+            listOf(number(1, "07700900123", mobile = true), number(1, "07700900456", mobile = true)),
+        )) assertThrows(ToolError::class.java) { People.one(found, "Sam") }
     }
 
     @Test fun staysQuietOtherwise() {

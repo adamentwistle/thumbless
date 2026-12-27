@@ -36,6 +36,7 @@ class PhoneService : AccessibilityService() {
         private set
 
     @Volatile private var lastEventAt = 0L
+    @Volatile private var systemEventAt = 0L
     private var elements = mapOf<Int, Element>()
     private var nextId = 1
 
@@ -67,7 +68,12 @@ class PhoneService : AccessibilityService() {
     fun wakeChanged() = mainExecutor.execute { if (instance != null) wake.update() }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.packageName != packageName) lastEventAt = SystemClock.uptimeMillis()
+        when (event.packageName) {
+            packageName -> {}
+            // The status bar never keeps still, which says nothing about the app below it.
+            SYSTEM_UI -> systemEventAt = SystemClock.uptimeMillis()
+            else -> lastEventAt = SystemClock.uptimeMillis()
+        }
     }
 
     override fun onInterrupt() {}
@@ -93,16 +99,63 @@ class PhoneService : AccessibilityService() {
             it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD
     }
 
-    /** Waits until the screen has stopped changing, but never longer than [maxMs]. */
+    /**
+     * Waits until the screen has stopped changing, but never longer than [maxMs]. Something that has already
+     * reacted only needs a short pause; something that hasn't gets [quietMs] to begin.
+     */
     fun settle(maxMs: Long = 4000, quietMs: Long = 400) {
         val start = SystemClock.uptimeMillis()
-        Thread.sleep(minOf(350, quietMs))
         while (true) {
+            Thread.sleep(50)
             val now = SystemClock.uptimeMillis()
-            if (now - lastEventAt > quietMs || now - start > maxMs) return
-            Thread.sleep(80)
+            if (now - start > maxMs) return
+            val last = if (now - lastEventAt > 200 && currentPackage() == SYSTEM_UI) maxOf(lastEventAt, systemEventAt) else lastEventAt
+            val quiet = if (last >= start) minOf(quietMs, 280) else quietMs
+            if (now - maxOf(last, start) > quiet && readable()) return
         }
     }
+
+    /**
+     * Whether the window in front can be read. Just after an app opens Android may hand over an empty one, and go
+     * on doing so from its cache for as long as nobody clears that.
+     */
+    private fun readable(): Boolean {
+        val front = appWindows().firstOrNull { it.isActive } ?: return false
+        if (front.root != null) return true
+        clearCache()
+        return false
+    }
+
+    /** Waits for [text] to show up in a field, for an app that opens with it already typed. */
+    fun settleTyped(text: String) {
+        settle()
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < 4000) {
+            describeScreen()
+            if (text.trim() in typedText()) return
+            Thread.sleep(150)
+        }
+    }
+
+    /** After something was sent: apps show it as on its way for a moment, which says nothing yet. */
+    fun settleSent() {
+        settle()
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < 3000 && Regex("\\bsending\\b", RegexOption.IGNORE_CASE).containsMatchIn(screenText())) Thread.sleep(150)
+    }
+
+    /** Waits for our own window to give way to the app behind it. */
+    fun stepBack() {
+        val start = SystemClock.uptimeMillis()
+        while (currentPackage() == packageName) {
+            if (SystemClock.uptimeMillis() - start > 500) return
+            Thread.sleep(40)
+        }
+        settle(600, 120)
+    }
+
+    /** The app in front shows nothing that can be read, so only a picture says what is there. */
+    val blind get() = elements.isEmpty() && !locked && currentPackage() != packageName
 
     /**
      * The screen as text, one element per line. Numbers are never reused within a session, so a
@@ -110,6 +163,10 @@ class PhoneService : AccessibilityService() {
      */
     fun describeScreen(): String {
         if (locked) return "The phone is locked. Only the user can unlock it."
+        for (wait in 1..15) {
+            if (readable()) break
+            Thread.sleep(80)
+        }
         val found = LinkedHashMap<Int, Element>()
         val out = StringBuilder()
         for (window in appWindows()) {
@@ -288,7 +345,6 @@ class PhoneService : AccessibilityService() {
     fun waitFor(target: String, id: String, field: Boolean, lookFurther: Boolean = false, last: Boolean = false, maxMs: Long = 8000): Element {
         val began = SystemClock.uptimeMillis()
         var end = began + maxMs
-        val scrollAt = began + 1800
         var scrolls = 0
         while (true) {
             describeScreen()
@@ -297,7 +353,8 @@ class PhoneService : AccessibilityService() {
                 Targets.Candidate(it.label, it.node.viewIdResourceName?.substringAfterLast('/').orEmpty(), it.node.isEditable, it.node.isClickable, it.node.isCheckable)
             }
             Targets.pick(candidates, target, id, field, last)?.let { return now[it] }
-            if (lookFurther && scrolls < 8 && SystemClock.uptimeMillis() > scrollAt) {
+            val idle = SystemClock.uptimeMillis().let { it - began > 900 && it - lastEventAt > 500 || it - began > 1800 }
+            if (lookFurther && scrolls < 8 && idle) {
                 // It has had time to load, so it is probably further down.
                 try {
                     scroll(null, "down")
@@ -309,7 +366,7 @@ class PhoneService : AccessibilityService() {
                 }
             }
             // Waiting only helps while something is still changing.
-            val still = SystemClock.uptimeMillis().let { it - began > 3000 && it - lastEventAt > 2000 }
+            val still = SystemClock.uptimeMillis().let { it - began > 2500 && it - lastEventAt > 1500 }
             if (still || SystemClock.uptimeMillis() > end) {
                 throw ToolError("Could not find one clear match for \"${target.ifEmpty { id }}\".")
             }
@@ -382,8 +439,12 @@ class PhoneService : AccessibilityService() {
         }
         if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
         // Some fields (often in web pages and games) only accept text the way a keyboard sends it.
+        // Others, such as the one in Google Messages, take text only once they have the keyboard.
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        settle(1500)
+        val start = SystemClock.uptimeMillis()
+        while (inputMethod?.currentInputConnection == null && SystemClock.uptimeMillis() - start < 2000) Thread.sleep(50)
+        settle(800, 150)
+        if (node.refresh() && node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
         val keyboard = inputMethod?.currentInputConnection ?: throw ToolError("That field does not accept text.")
         keyboard.commitText(text, 1, null)
     }
@@ -475,6 +536,7 @@ class PhoneService : AccessibilityService() {
 
     companion object {
         private const val MAX_ELEMENTS = 250
+        private const val SYSTEM_UI = "com.android.systemui"
 
         /** Set while the user has the accessibility service switched on. */
         @Volatile var instance: PhoneService? = null

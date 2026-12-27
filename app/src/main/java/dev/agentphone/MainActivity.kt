@@ -124,6 +124,7 @@ class MainActivity : Activity() {
         visible = true
         PhoneService.instance?.overlay?.dismissResult()
         PhoneService.instance?.agent?.onLog = { runOnUiThread { if (!isDestroyed) refresh() } }
+        PhoneService.instance?.agent?.getReady()
         refresh()
         if (!ready() && !store.welcomed) {
             store.welcomed = true
