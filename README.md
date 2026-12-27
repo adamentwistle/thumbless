@@ -169,6 +169,11 @@ computer to text someone from your phone, or say *"on my computer, open the slid
 my computer** here, then pair from Settings in Fingerless. When the computer needs your OK for something you asked for on the
 phone, it asks on the phone.
 
+<p align="center">
+  <img src="assets/readme/pair.webp" width="100%" alt="The Thumbless and Fingerless video. Ask your phone, and your computer starts the slideshow. Ask your computer, and your phone texts Sam the page you have open. It asks before it sends.">
+</p>
+<p align="center"><sub>Real recordings, sped up, with made-up chats. <a href="https://github.com/adamentwistle/thumbless/raw/main/assets/readme/pair.mp4">Get the video with sound</a></sub></p>
+
 ### With Claude Code and other MCP clients
 
 Thumbless includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code and other MCP clients can read your
