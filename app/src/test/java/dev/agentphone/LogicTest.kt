@@ -21,6 +21,13 @@ class LogicTest {
         assertFalse(Safety.isRisky("Amy | Can you send me the address when you get a minute please?", null))
     }
 
+    @Test fun turningSomethingDownIsSafe() {
+        assertFalse(Safety.isRisky("Don’t allow", null))
+        assertFalse(Safety.isRisky("Deny", null))
+        assertTrue(Safety.isRisky("Allow", null))
+        assertTrue(Safety.isRisky("Cancel order", null))
+    }
+
     @Test fun anAddressBarIsNotSomethingTyped() {
         assertTrue(Safety.addressBar("com.android.chrome:id/url_bar"))
         assertTrue(Safety.addressBar("com.sec.android.app.sbrowser:id/location_bar_edit_text"))

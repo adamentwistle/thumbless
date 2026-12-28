@@ -42,7 +42,11 @@ object Safety {
         }
     }
 
+    /** Turning something down changes nothing. Only whole names, so “Cancel subscription” isn't one. */
+    private val refusing = Regex("(don['’]?t allow|deny|cancel|not now|no,? thanks|dismiss|close)", RegexOption.IGNORE_CASE)
+
     fun isRisky(label: String, viewId: String?): Boolean {
+        if (refusing.matches(label.trim())) return false
         val id = viewId?.substringAfterLast('/') ?: ""
         // A long label is content (a message, an article), not the name of a button.
         return riskyId.containsMatchIn(id) || (label.length <= 40 && risky.containsMatchIn(label))
