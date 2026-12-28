@@ -48,7 +48,8 @@ asks before it sends them. You stay on what you were doing.
 | **Pass things on** | "Open the BBC homepage, copy the link and send it to Priya" |
 | **Look things up** | "Find the latest post on OpenAI's X profile and tell me what it says" |
 | **Set a routine** | "Every weekday at 5, catch me up" |
-| **Change settings** | "Turn on the dark theme" |
+| **Change settings** | "Turn on the dark theme", "turn the volume down to 30 percent" |
+| **Set a timer** | "Set a 5 minute timer" |
 | **Follow up** | "Now ask if they're free on Friday" |
 
 It works on the screen the way you do, by reading it and tapping it. So it isn't limited to apps with a special
@@ -218,6 +219,14 @@ It uses Android's accessibility service to read what is on screen and press thin
 asks for a picture when the text isn't enough. When a command works, the route is saved on the phone with blanks for names
 and messages, so next time it can run several steps in one go.
 
+What Android can do directly doesn't go through the screen at all: timers, alarms, the torch, media volume, playback, and
+opening a page of settings or a contact's chat with your message already typed. It still asks before pressing send. After
+turning something on or off, it checks the phone's real state before telling you it worked.
+
+> [!NOTE]
+> Android 17 hides a few things from apps like this one, such as the list of Wi-Fi networks. There it works from a picture,
+> which is slower.
+
 <details>
 <summary><b>Which model should I use?</b></summary>
 <br>
@@ -247,7 +256,7 @@ any other model that supports tools, but small ones often lose their way.
 
 | | |
 |---|---|
-| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. Nothing is sent to it at other times. |
+| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. At other times nothing about you is sent. Opening the app only connects to the provider, so your first command doesn't have to wait for that. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
 | **Contacts** | Looked up on the phone. Only names that match your command are sent, never numbers. |
 | **Messages** | Only from apps you pick, and kept in memory only. They go to your AI provider only if you allow **Catch me up** and ask for it, or when they are on screen during a command. |
