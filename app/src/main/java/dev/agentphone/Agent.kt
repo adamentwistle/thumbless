@@ -174,6 +174,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var chats = emptyList<CatchUp.Chat>()
     private var items = emptyList<CatchUp.Item>()
 
+    /** Whose chat was opened by their own number, for as long as nothing else has been done since. */
+    private var writingTo: String? = null
+
     /** Whether the last action is known to have done just what was asked. */
     private var sure = false
 
@@ -377,6 +380,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 return Result(call.id, "", jpeg = phone.screenshot().jpeg)
             }
             val note = act(call.name, input)
+            if (call.name != "write_message" && call.name != "type_text") writingTo = null // It may be another chat by now.
             if (call.name in QUIET) return if (showScreen && afterOthers) seen(call, note) else Result(call.id, note)
             if (call.name != "run_steps") actions++
             when {
@@ -463,6 +467,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "write_message" -> {
                 show("Writing to ${input.text("person")}")
                 People.write(phone, input.text("person"), input.text("app"), input.text("text"))
+                writingTo = input.text("person")
                 return "Their chat was opened with the text in the box. It is not sent. Check both, then press send."
             }
             "control" -> {
@@ -797,8 +802,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val typed = phone.typedText()
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
         val asked = SystemClock.elapsedRealtime()
-        val yes = agreed("OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (name.length <= 14) "Press $name" else "Yes, press it")
+        val sendingTo = writingTo?.takeIf { typed.isNotEmpty() && Regex("\\bsend\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) }
+        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
+        writingTo = null
         if (!yes) {
             refusedByUser = true
             if (said.isNotEmpty()) refusedByUser = false

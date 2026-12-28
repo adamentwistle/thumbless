@@ -302,6 +302,31 @@ private object Models {
     }, OfflineTts::release)
 }
 
+/** How long a silence means the user has finished, going by what they have said so far. */
+object Pause {
+    /** Milliseconds. Also used while it isn't known yet what was said. */
+    const val LONGEST = 1700
+    private const val TRAILING = 2200
+
+    private val unfinished = ("a an and are as at because but by for from he her his i if in into is it's its like my of on or our plus she so than that the their then they to um uh er " +
+        "was we what when where which who will with would you your saying called about").split(" ").toSet()
+
+    /** People stop to think in the middle of a message far more than in the middle of "turn on the torch". */
+    private val writing = setOf("tell", "text", "message", "say", "saying", "reply", "write", "send", "email", "ask", "note", "remind")
+
+    fun after(text: String): Int {
+        val words = Regex("[\\p{L}\\p{N}'’]+").findAll(text.lowercase()).map { it.value.replace('’', '\'') }.toList()
+        val end = text.trimEnd().lastOrNull() ?: return LONGEST
+        return when {
+            words.isEmpty() -> LONGEST
+            words.last() in unfinished || end == ',' || end == '-' || end == '…' || text.trimEnd().endsWith("...") -> TRAILING
+            end !in ".?!" || words.size < 2 -> LONGEST
+            words.any { it in writing } -> 1350
+            else -> 900
+        }
+    }
+}
+
 /** Speech to text on the phone. Decides for itself when the user has finished, so pauses are fine. */
 class LocalDictation(private val context: Context, private val events: Dictation.Events) : Listener {
     private val main = Handler(Looper.getMainLooper())
@@ -401,8 +426,21 @@ class LocalDictation(private val context: Context, private val events: Dictation
                 continue
             }
             val quiet = sound.size - speechEnds
-            if (finished || quiet > PAUSE || sound.size > LONGEST) {
-                finish(sound.copy())
+            // Read it while waiting to see whether there is more, so the words are there when the wait is over.
+            if (quiet > GUESS_AFTER && guessing != speechEnds) {
+                guessing = speechEnds
+                val now = speechEnds
+                val soFar = sound.copy()
+                Models.hearing.use { if (running && guessing == now) guess = now to it.read(soFar) }
+            }
+            val known = guess?.takeIf { it.first == speechEnds }?.second
+            val pause = if (known == null) Pause.LONGEST else Pause.after(known)
+            if (finished || quiet > RATE / 1000 * pause || sound.size > LONGEST) {
+                if (known.isNullOrEmpty()) finish(sound.copy(), speechEnds) else {
+                    Log.i("AgentPhone", "local dictation: known after ${quiet * 1000 / RATE}ms of quiet")
+                    microphoneClosed()
+                    tell { onDone(known) }
+                }
                 return
             }
             if (!reading && sound.size - shownAt > RATE * 7 / 10 && quiet < RATE / 2) {
@@ -421,6 +459,10 @@ class LocalDictation(private val context: Context, private val events: Dictation
         }
     }
 
+    /** Where the speech ended that is being read ahead, and what it said. More speech makes both out of date. */
+    @Volatile private var guessing = -1
+    @Volatile private var guess: Pair<Int, String>? = null
+
     @Volatile private var saidMore = false
 
     /** "Hey Thumbless, what did I miss?" in one breath can be over before listening has properly begun. */
@@ -433,11 +475,12 @@ class LocalDictation(private val context: Context, private val events: Dictation
         tell { onDone(text) }
     }
 
-    private fun finish(sound: FloatArray) {
+    private fun finish(sound: FloatArray, ends: Int) {
         microphoneClosed()
         Models.hearing.use { model ->
             val began = SystemClock.elapsedRealtime()
-            val text = model.read(sound)
+            // One thing at a time is read, so if this was being read ahead, that is done by now.
+            val text = guess?.takeIf { it.first == ends }?.second?.ifEmpty { null } ?: model.read(sound)
             Log.i("AgentPhone", "local dictation: ${sound.size / RATE}s of speech in ${SystemClock.elapsedRealtime() - began}ms")
             tell { if (text.isEmpty()) onFailed("I didn't catch that") else onDone(text) }
         }
@@ -480,7 +523,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         const val RATE = 16_000
         const val WINDOW = 512
         const val PATIENCE = 10_000L
-        const val PAUSE = RATE * 17 / 10
+        const val GUESS_AFTER = RATE * 4 / 10
         const val TAIL = RATE * 7 / 10
         const val LONGEST = RATE * 60
         const val SHORT = RATE * 3 / 2
