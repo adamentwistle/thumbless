@@ -59,7 +59,7 @@ enum class Ending { CALLS, ANSWER, REFUSED, TOO_LONG }
 class Reply(val ending: Ending, val text: String, val calls: List<Call>, val turn: Turn.Model, val usage: String)
 
 /** The provider could not answer. The message is ready to show to the user. */
-class BrainError(message: String) : Exception(message)
+class BrainError(message: String, val offline: Boolean = false) : Exception(message)
 
 /** One connection to a model, the same whichever company it comes from. */
 interface Brain : AutoCloseable {
@@ -115,7 +115,7 @@ class ClaudeBrain(key: String, private val server: String?, private val model: S
         } catch (e: AnthropicException) {
             // Being stopped by the user also arrives as an IO problem.
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            throw BrainError(explain(e))
+            throw BrainError(explain(e), offline = e is AnthropicIoException)
         }
         val calls = reply.content().mapNotNull { it.toolUse().orElse(null) }
             .map { Call(it.id(), it.name(), it._input().convert(Map::class.java) ?: emptyMap<Any, Any>()) }
@@ -219,7 +219,7 @@ class ResponsesBrain(private val who: String, private val address: String, priva
         } catch (e: IOException) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             Log.i("AgentPhone", "$who: ${e.message}")
-            throw BrainError("I couldn't reach $who. Check the internet connection.")
+            throw BrainError("I couldn't reach $who. Check the internet connection.", offline = true)
         }
     }
 

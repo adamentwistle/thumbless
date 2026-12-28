@@ -2,6 +2,7 @@ package dev.agentphone
 
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -75,7 +76,7 @@ object Direct {
             // Android 17's own switch only disconnects and leaves the radio on, so "enabled" alone says little.
             "wifi" -> if (!context.getSystemService(WifiManager::class.java).isWifiEnabled) false else if (onWifi(context)) true else null
             "airplane_mode" -> global(Settings.Global.AIRPLANE_MODE_ON)
-            "bluetooth" -> global(Settings.Global.BLUETOOTH_ON)
+            "bluetooth" -> context.getSystemService(BluetoothManager::class.java).adapter?.isEnabled == true
             "dark_theme" -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
             "do_not_disturb" -> context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
             "battery_saver" -> context.getSystemService(PowerManager::class.java).isPowerSaveMode

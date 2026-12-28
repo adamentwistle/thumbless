@@ -113,7 +113,7 @@ class PhoneService : AccessibilityService() {
             if (now - start > maxMs) return
             // A running timer or a progress bar never goes quiet. Once only its numbers change, there is nothing to wait for.
             if (now - shapedAt > 300) {
-                val next = screenText().filterNot(Char::isDigit)
+                val next = glance().filterNot(Char::isDigit)
                 if (next.isNotEmpty() && next == shape) return
                 shape = next
                 shapedAt = SystemClock.uptimeMillis()
@@ -139,22 +139,33 @@ class PhoneService : AccessibilityService() {
         return false
     }
 
-    /** Waits for [text] to show up in a field, for an app that opens with it already typed. */
-    fun settleTyped(text: String) {
+    /** What is on screen, without giving its elements new numbers. */
+    private fun glance(): String {
+        val numbered = elements
+        return try {
+            screenText()
+        } finally {
+            elements = numbered
+        }
+    }
+
+    /** Waits for [text] to show up in a field of [pkg], for an app that opens with it already typed. False if it never does. */
+    fun settleTyped(text: String, pkg: String?): Boolean {
         settle()
         val start = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() - start < 4000) {
             describeScreen()
-            if (text.trim() in typedText()) return
+            if (typedText().trim() == text.trim() && (pkg == null || currentPackage() == pkg)) return true
             Thread.sleep(150)
         }
+        return false
     }
 
     /** After something was sent: apps show it as on its way for a moment, which says nothing yet. */
     fun settleSent() {
         settle()
         val start = SystemClock.uptimeMillis()
-        while (SystemClock.uptimeMillis() - start < 3000 && Regex("\\bsending\\b", RegexOption.IGNORE_CASE).containsMatchIn(screenText())) Thread.sleep(150)
+        while (SystemClock.uptimeMillis() - start < 3000 && Regex("\\bsending\\b", RegexOption.IGNORE_CASE).containsMatchIn(glance())) Thread.sleep(150)
     }
 
     // Whether a web page is on screen, and whether anything is on it yet.
@@ -440,6 +451,8 @@ class PhoneService : AccessibilityService() {
             tap(found ?: return null, long = false)
             if (becomes(on) { Direct.isOn(this, page) ?: find()?.node?.isChecked }) return "Done, and checked: ${page.replace('_', ' ')} is ${if (on) "on" else "off"}."
             found = find()
+            // It may only have been slow, and another tap would undo it.
+            if ((Direct.isOn(this, page) ?: found?.node?.isChecked) == on) return "Done, and checked: ${page.replace('_', ' ')} is ${if (on) "on" else "off"}."
         }
         return null
     }

@@ -29,6 +29,11 @@ class PeopleTest {
         assertEquals("02079460000", People.one(listOf(number(1, "02079460000", preferred = true), number(1, "07700900123", mobile = true)), "Sam").digits)
     }
 
+    @Test fun aNumberSavedTwiceKeepsItsMarks() {
+        val found = listOf(number(1, "07700 900123", preferred = true), number(1, "+447700900123"), number(1, "07700900456", mobile = true))
+        assertEquals("+447700900123", People.one(found, "Sam").digits)
+    }
+
     @Test fun neverGuessesWhoOrWhichNumber() {
         for (found in listOf(
             emptyList(),

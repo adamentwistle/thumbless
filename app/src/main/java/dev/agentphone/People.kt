@@ -9,6 +9,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.Telephony
 import android.util.Log
 
 /**
@@ -55,9 +56,9 @@ object People {
 
     /**
      * Opens a chat with exactly this contact, with the words already in the box. It sends nothing. The number
-     * goes to the app and not to the model.
+     * goes to the app and not to the model. Returns the app's package, if it is known.
      */
-    fun write(context: Context, name: String, app: String, text: String) {
+    fun write(context: Context, name: String, app: String, text: String): String? {
         if (!allowed(context)) throw ToolError("Thumbless can't see the contacts. Open the app and find the chat there.")
         val intent = when (app) {
             "texts" -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", one(numbers(context, name), name).digits, null)).putExtra("sms_body", text)
@@ -67,6 +68,7 @@ object People {
         }
         try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            return intent.`package` ?: Telephony.Sms.getDefaultSmsPackage(context)
         } catch (e: ActivityNotFoundException) {
             throw ToolError("That app can't be opened this way. Open it and find the chat there.")
         }
@@ -76,7 +78,10 @@ object People {
     fun one(found: List<Number>, name: String): Number {
         if (found.isEmpty()) throw ToolError("There is no number for exactly “$name” there. Open the app and look for them.")
         if (found.distinctBy { it.contact }.size > 1) throw ToolError("Two contacts are called “$name”. Open the app and check which one is meant.")
-        val numbers = found.sortedByDescending { it.digits.length }.distinctBy { it.digits.filter(Char::isDigit).takeLast(9) }
+        // The same number is often saved twice, written differently, with only one of them marked.
+        val numbers = found.groupBy { it.digits.filter(Char::isDigit).takeLast(9) }.values.map { same ->
+            Number(same[0].contact, same.maxBy { it.digits.length }.digits, same.any { it.mobile }, same.any { it.preferred })
+        }
         return numbers.singleOrNull() ?: numbers.singleOrNull { it.preferred } ?: numbers.singleOrNull { it.mobile }
             ?: throw ToolError("“$name” has several numbers. Open the app and use the chat that is already there.")
     }

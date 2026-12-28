@@ -160,6 +160,8 @@ class Wake(private val service: PhoneService, private val store: Store) {
                 val steady = spotter.createStream("")
                 var fresh = spotter.createStream("")
                 var quiet = 0
+                var still = 0
+                var floor = 30f
                 microphone.startRecording()
                 val chunk = ShortArray(RATE / 10)
                 val gain = Gain()
@@ -168,7 +170,11 @@ class Wake(private val service: PhoneService, private val store: Store) {
                 while (running) {
                     val count = microphone.read(chunk, 0, chunk.size)
                     if (count <= 0) return
-                    quiet = if ((0 until count).all { kotlin.math.abs(chunk[it].toInt()) < 200 }) quiet + 1 else 0
+                    val peak = (0 until count).maxOf { kotlin.math.abs(chunk[it].toInt()) }
+                    quiet = if (peak < 200) quiet + 1 else 0
+                    // Someone across the room can be quieter than that, so resting takes silence by this microphone's own standard.
+                    floor = minOf(peak.toFloat().coerceAtLeast(1f), floor * 1.01f + 0.1f)
+                    still = if (peak < (floor * 2).coerceIn(60f, 200f)) still + 1 else 0
                     if (quiet == 10) {
                         fresh.release()
                         fresh = spotter.createStream("")
@@ -178,7 +184,7 @@ class Wake(private val service: PhoneService, private val store: Store) {
                     val sound = gain.lift(chunk, count)
                     // Working through silence costs a quarter of a processor core for nothing. The last moment of it is
                     // kept, because a word starts more softly than it goes on.
-                    if (quiet > 10) {
+                    if (still > 10) {
                         rested.addLast(sound)
                         if (rested.size > 5) rested.removeFirst()
                         continue

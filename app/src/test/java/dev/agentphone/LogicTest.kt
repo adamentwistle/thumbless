@@ -26,6 +26,8 @@ class LogicTest {
         assertTrue(Safety.addressBar("com.sec.android.app.sbrowser:id/location_bar_edit_text"))
         assertFalse(Safety.addressBar("com.whatsapp:id/entry"))
         assertFalse(Safety.addressBar("com.shop:id/delivery_address"))
+        assertFalse(Safety.addressBar("url")) // A field in a web page.
+        assertFalse(Safety.addressBar("com.shop:id/url_bar"))
         assertFalse(Safety.addressBar(null))
     }
 

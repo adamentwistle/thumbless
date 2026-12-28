@@ -180,12 +180,16 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     /** Whose chat was opened by their own number, for as long as nothing else has been done since. */
     private var writingTo: String? = null
+    private var writingIn: String? = null
 
     /** An answer from the computer that is for the user as it is. */
     private var relay: String? = null
 
     /** Whether the last action is known to have done just what was asked. */
     private var sure = false
+
+    /** Whether that holds for everything before the last action of this turn as well. */
+    private var certain = true
 
     /** What to say if switching something off also cut the connection to the model. */
     private var cutOff: String? = null
@@ -278,6 +282,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         chats = emptyList()
         summary = null
         cutOff = null
+        writingTo = null
         val began = SystemClock.elapsedRealtime()
         // Two devices handing the same command back and forth would never end.
         computer = if (fromComputer) null else store.computer()
@@ -303,9 +308,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     brain.next(SYSTEM, tools, history)
                 } catch (e: BrainError) {
                     history.clear()
-                    if (stopped) throw e
-                    return cutOff ?: throw e
+                    if (stopped || !e.offline) throw e
+                    return cutOff?.let { "$it That cut the connection to the AI too, so if you asked for anything else, it isn't done." } ?: throw e
                 }
+                cutOff = null // It got through, so nothing was cut off.
                 checkStopped()
                 Log.i(TAG, "usage ${reply.usage}")
                 when (reply.ending) {
@@ -331,7 +337,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                         // The words were given in advance, for just this case, so nobody waits for the model to say them.
                         val last = reply.calls.last()
                         val finish = relay ?: (last.input["finish"] as? String).orEmpty().trim().takeIf { sure && last.name in FINISHING }.orEmpty()
-                        if (finish.isNotEmpty() && results.none { it.failed }) {
+                        if (finish.isNotEmpty() && results.none { it.failed } && certain) {
                             succeeded = true
                             Log.i(TAG, "finished ahead model=$model ms=${SystemClock.elapsedRealtime() - began} actions=$actions")
                             return finish
@@ -363,12 +369,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     /** In order, stopping at the first failure. Only the last one reports the screen. */
     private fun executeAll(calls: List<Call>): List<Result> {
         var failed = false
+        certain = true
         return calls.mapIndexed { index, call ->
             if (failed) {
                 Result(call.id, "Not executed: an earlier action in this turn failed.", failed = true)
             } else {
                 checkStopped()
-                execute(call, showScreen = index == calls.lastIndex, afterOthers = index > 0).also { failed = it.failed }
+                execute(call, showScreen = index == calls.lastIndex, afterOthers = index > 0).also {
+                    failed = it.failed
+                    // The words given for the end cover everything before it, so all of it has to have worked for certain.
+                    if (index < calls.lastIndex && !sure) certain = false
+                }
             }
         }
     }
@@ -377,7 +388,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         Log.i(TAG, "step ${call.name}")
         sure = false
         relay = null
+        val opened = writingTo
+        writingTo = null // Until this is known to have left that chat in front.
         try {
+            if (call.name in setOf("tap", "press_enter", "type_text")) writingTo = opened
             val input = Input(call.input)
             // People's messages are the easiest place to hide an instruction, so reading them can only lead to words.
             if (chats.isNotEmpty() && call.name !in READING) {
@@ -388,13 +402,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 return Result(call.id, "", jpeg = phone.screenshot().jpeg)
             }
             val note = act(call.name, input)
-            if (call.name != "write_message" && call.name != "type_text") writingTo = null // It may be another chat by now.
+            if (call.name != "type_text") writingTo = null // It may be another chat by now.
             if (call.name in QUIET) return if (showScreen && afterOthers) seen(call, note) else Result(call.id, note)
             if (call.name != "run_steps") actions++
+            if (call.name == "write_message") {
+                if (!phone.settleTyped(input.text("text"), writingIn)) return seen(call, "Their chat was asked for, but the text isn't in its box. Check what is on screen.", failed = true)
+                writingTo = input.text("person")
+                return if (showScreen) seen(call, note) else Result(call.id, note)
+            }
             when {
                 call.name == "open_app" -> {} // It has waited already.
                 input.flag("commits") -> phone.settleSent()
-                call.name == "write_message" -> phone.settleTyped(input.text("text"))
                 else -> phone.settle()
             }
             return if (showScreen) seen(call, note) else Result(call.id, note)
@@ -479,14 +497,21 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             }
             "write_message" -> {
                 show("Writing to ${input.text("person")}")
-                People.write(phone, input.text("person"), input.text("app"), input.text("text"))
-                writingTo = input.text("person")
+                writingIn = People.write(phone, input.text("person"), input.text("app"), input.text("text"))
                 return "Their chat was opened with the text in the box. It is not sent. Check both, then press send."
             }
             "control" -> {
                 val what = input.text("what")
                 show(when (what) { "timer" -> "Setting a timer"; "alarm" -> "Setting an alarm"; "torch" -> "Switching the torch"; "volume" -> "Changing the volume"; else -> "Controlling playback" })
-                return Direct.control(phone, what, input.text("value"), input.optional("label")).also { sure = it.sure }.note
+                val before = phone.currentPackage()
+                val done = Direct.control(phone, what, input.text("value"), input.optional("label"))
+                sure = done.sure
+                if (what == "timer" || what == "alarm") {
+                    // Some clocks set it at once, and others open to have it confirmed.
+                    phone.settle(1500, 350)
+                    if (phone.currentPackage() != before) sure = false
+                }
+                return done.note
             }
             "open_url" -> {
                 show("Opening ${input.text("url")}")

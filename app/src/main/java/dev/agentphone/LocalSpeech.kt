@@ -388,6 +388,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         before?.let(sound::add)
         // Up to here it is only the wake phrase, which doesn't count as having said something.
         val command = if (before == null) 0 else before.size + TAIL
+        var stirred = false // whether there was any sound since it was read ahead
         var speechEnds = -1 // Position in samples of the last speech heard.
         var shownAt = 0
         var checked = before == null
@@ -426,17 +427,20 @@ class LocalDictation(private val context: Context, private val events: Dictation
                 continue
             }
             val quiet = sound.size - speechEnds
+            if (guessing == speechEnds && loudness > QUIET) stirred = true
             // Read it while waiting to see whether there is more, so the words are there when the wait is over.
             if (quiet > GUESS_AFTER && guessing != speechEnds) {
                 guessing = speechEnds
+                stirred = false
                 val now = speechEnds
                 val soFar = sound.copy()
                 Models.hearing.use { if (running && guessing == now) guess = now to it.read(soFar) }
             }
-            val known = guess?.takeIf { it.first == speechEnds }?.second
+            // Something may have been said since that the detector hasn't noticed, so then it is all read again.
+            val known = guess?.takeIf { it.first == speechEnds && !stirred && !finished }?.second
             val pause = if (known == null) Pause.LONGEST else Pause.after(known)
             if (finished || quiet > RATE / 1000 * pause || sound.size > LONGEST) {
-                if (known.isNullOrEmpty()) finish(sound.copy(), speechEnds) else {
+                if (known.isNullOrEmpty()) finish(sound.copy(), if (stirred || finished) -1 else speechEnds) else {
                     Log.i("AgentPhone", "local dictation: known after ${quiet * 1000 / RATE}ms of quiet")
                     microphoneClosed()
                     tell { onDone(known) }
@@ -524,6 +528,7 @@ class LocalDictation(private val context: Context, private val events: Dictation
         const val WINDOW = 512
         const val PATIENCE = 10_000L
         const val GUESS_AFTER = RATE * 4 / 10
+        const val QUIET = 0.012f
         const val TAIL = RATE * 7 / 10
         const val LONGEST = RATE * 60
         const val SHORT = RATE * 3 / 2

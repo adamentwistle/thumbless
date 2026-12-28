@@ -221,7 +221,7 @@ and messages, so next time it can run several steps in one go.
 
 What Android can do directly doesn't go through the screen at all: timers, alarms, the torch, media volume, playback, and
 opening a page of settings or a contact's chat with your message already typed. It still asks before pressing send. After
-turning something on or off, it checks the phone's real state before telling you it worked.
+turning a setting on or off, it checks that it changed before telling you it worked.
 
 > [!NOTE]
 > Android 17 hides a few things from apps like this one, such as the list of Wi-Fi networks. There it works from a picture,
@@ -256,7 +256,7 @@ any other model that supports tools, but small ones often lose their way.
 
 | | |
 |---|---|
-| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. At other times nothing about you is sent. Opening the app only connects to the provider, so your first command doesn't have to wait for that. |
+| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. At other times nothing about you is sent. Opening the app makes a first contact with your key and the chosen model's name, so your first command doesn't have to wait for that. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
 | **Contacts** | Looked up on the phone. Only names that match your command are sent, never numbers. |
 | **Messages** | Only from apps you pick, and kept in memory only. They go to your AI provider only if you allow **Catch me up** and ask for it, or when they are on screen during a command. |
