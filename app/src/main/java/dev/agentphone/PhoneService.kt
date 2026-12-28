@@ -105,10 +105,19 @@ class PhoneService : AccessibilityService() {
      */
     fun settle(maxMs: Long = 4000, quietMs: Long = 400) {
         val start = SystemClock.uptimeMillis()
+        var shape = ""
+        var shapedAt = start + 700
         while (true) {
             Thread.sleep(50)
             val now = SystemClock.uptimeMillis()
             if (now - start > maxMs) return
+            // A running timer or a progress bar never goes quiet. Once only its numbers change, there is nothing to wait for.
+            if (now - shapedAt > 300) {
+                val next = screenText().filterNot(Char::isDigit)
+                if (next.isNotEmpty() && next == shape) return
+                shape = next
+                shapedAt = SystemClock.uptimeMillis()
+            }
             val last = if (now - lastEventAt > 200 && currentPackage() == SYSTEM_UI) maxOf(lastEventAt, systemEventAt) else lastEventAt
             val quiet = if (last >= start) minOf(quietMs, 280) else quietMs
             val still = now - maxOf(last, start) - quiet
@@ -574,7 +583,7 @@ class PhoneService : AccessibilityService() {
     }
 
     /** [fromStart] opens the app's first screen, where Android would otherwise resume wherever it was left. */
-    fun openApp(name: String, fromStart: Boolean = false) {
+    fun openApp(name: String, fromStart: Boolean = false): String {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = packageManager.queryIntentActivities(launcher, 0)
             .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
@@ -585,6 +594,7 @@ class PhoneService : AccessibilityService() {
         val intent = packageManager.getLaunchIntentForPackage(match) ?: throw ToolError("That app can't be opened.")
         if (fromStart) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return match
     }
 
     fun openUrl(url: String) {

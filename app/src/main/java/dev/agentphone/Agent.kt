@@ -174,6 +174,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var chats = emptyList<CatchUp.Chat>()
     private var items = emptyList<CatchUp.Item>()
 
+    /** Whether the last action is known to have done just what was asked. */
+    private var sure = false
+
     /** What to say if switching something off also cut the connection to the model. */
     private var cutOff: String? = null
 
@@ -313,7 +316,16 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     }
                     Ending.CALLS -> {
                         history += reply.turn
-                        history += Turn.Results(executeAll(reply.calls))
+                        val results = executeAll(reply.calls)
+                        history += Turn.Results(results)
+                        // The words were given in advance, for just this case, so nobody waits for the model to say them.
+                        val last = reply.calls.last()
+                        val finish = (last.input["finish"] as? String).orEmpty().trim()
+                        if (finish.isNotEmpty() && sure && last.name in FINISHING && results.none { it.failed }) {
+                            succeeded = true
+                            Log.i(TAG, "finished ahead model=$model ms=${SystemClock.elapsedRealtime() - began} actions=$actions")
+                            return finish
+                        }
                         summary?.let {
                             markTold()
                             Log.i(TAG, "caught up model=$model ms=${SystemClock.elapsedRealtime() - began} chats=${chats.size}")
@@ -353,6 +365,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     private fun execute(call: Call, showScreen: Boolean, afterOthers: Boolean): Result {
         Log.i(TAG, "step ${call.name}")
+        sure = false
         try {
             val input = Input(call.input)
             // People's messages are the easiest place to hide an instruction, so reading them can only lead to words.
@@ -367,6 +380,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             if (call.name in QUIET) return if (showScreen && afterOthers) seen(call, note) else Result(call.id, note)
             if (call.name != "run_steps") actions++
             when {
+                call.name == "open_app" -> {} // It has waited already.
                 input.flag("commits") -> phone.settleSent()
                 call.name == "write_message" -> phone.settleTyped(input.text("text"))
                 else -> phone.settle()
@@ -418,12 +432,14 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         when (tool) {
             "open_app" -> {
                 show("Opening ${input.text("name")}")
-                phone.openApp(input.text("name"))
+                val opened = phone.openApp(input.text("name"))
+                phone.settle()
+                sure = phone.currentPackage() == opened
             }
             "open_settings" -> {
                 show("Opening settings")
                 val page = input.text("page")
-                if (input.has("turn") && Direct.isOn(phone, page) == Direct.onOff(input.text("turn"))) return "It is ${input.text("turn")} already, so nothing was changed."
+                if (input.has("turn") && Direct.isOn(phone, page) == Direct.onOff(input.text("turn"))) return "It is ${input.text("turn")} already, so nothing was changed.".also { sure = true }
                 // Android 17 hides some of these switches in Settings from apps like this one, but not in quick settings.
                 val tile = mapOf("wifi" to "Wi-Fi", "airplane_mode" to "airplane mode", "bluetooth" to "Bluetooth")[page]
                 if (tile != null && input.has("turn")) {
@@ -432,6 +448,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     phone.turnTile(page, on)?.let { how ->
                         // Without a connection the model can't be asked how to put this.
                         if (page != "bluetooth") cutOff = "${tile.replaceFirstChar(Char::uppercase)} is ${if (on) "on" else "off"}."
+                        sure = true
                         return how
                     }
                 }
@@ -441,7 +458,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 if (!Direct.hasSwitch(page)) return "That page has no one switch to turn. Find the right one below."
                 show("Turning ${page.replace('_', ' ')} ${if (on) "on" else "off"}")
                 phone.settle()
-                return phone.turn(page, on) ?: "The page is open, but its switch wasn't found or didn't change. Android hides some switches from this list: if it isn't below, use look and tap_at."
+                return phone.turn(page, on)?.also { sure = true } ?: "The page is open, but its switch wasn't found or didn't change. Android hides some switches from this list: if it isn't below, use look and tap_at."
             }
             "write_message" -> {
                 show("Writing to ${input.text("person")}")
@@ -451,7 +468,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "control" -> {
                 val what = input.text("what")
                 show(when (what) { "timer" -> "Setting a timer"; "alarm" -> "Setting an alarm"; "torch" -> "Switching the torch"; "volume" -> "Changing the volume"; else -> "Controlling playback" })
-                return Direct.control(phone, what, input.text("value"), input.optional("label"))
+                return Direct.control(phone, what, input.text("value"), input.optional("label")).also { sure = it.sure }.note
             }
             "open_url" -> {
                 show("Opening ${input.text("url")}")
@@ -486,7 +503,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             }
             "press" -> phone.press(input.text("button"))
             "wait" -> Thread.sleep(input.number("seconds").coerceIn(1, 15) * 1000L)
-            "reply_message" -> return replyMessage(input.text("person"), input.text("text"))
+            "reply_message" -> return replyMessage(input.text("person"), input.text("text")).also { sure = true }
             "read_messages" -> return readMessages(if (input.has("person")) input.text("person").trim().ifEmpty { null } else null)
             "sum_up" -> return sumUp(input)
             "create_routine" -> return createRoutine(input)
@@ -812,6 +829,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private const val MAX_STEPS = 60
         private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
+        /** Tools that know whether they worked, so a command can end with them. */
+        private val FINISHING = setOf("control", "open_settings", "open_app", "reply_message")
+
         /** Tools that don't touch the screen, so there is nothing new to look at. */
         private val QUIET = setOf("control", "alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
 
@@ -859,6 +879,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             mapOf("type" to "string", "description" to description) + if (options.isEmpty()) emptyMap() else mapOf("enum" to options.toList())
 
         private fun integer(description: String): Map<String, Any> = mapOf("type" to "integer", "description" to description)
+
+        private val finish = string("If this is the last thing the command needs, what to tell the user once it has worked. Say how things are now, such as: Your 5 minute timer is set. Dark theme is on. It ends the command, which saves the user a wait. Leave it out if anything else is left to do, or if the answer depends on what the screen will show")
 
         private val element = integer("Element number from the latest screen")
         private val commits = mapOf<String, Any>(
@@ -908,9 +930,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val TOOLS = listOf(
             tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
             tool("save_route", "Save how to do a kind of command. Only call this when asked to.", mapOf("name" to string("Short name, e.g. whatsapp_send_message"), "purpose" to string("What it does, in 2 to 5 words without personal details, e.g. Send a WhatsApp message"), "say" to string("How the user would ask for it, with the same {blanks}, e.g. Text {person} on WhatsApp: {message}"), "steps" to steps)),
-            tool("open_app", "Open an installed app by its name. If nothing matches, the error lists what is installed.", mapOf("name" to string("App name, e.g. WhatsApp"))),
-            tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()), "turn" to string("To also set the page's own switch, such as dark theme or Wi-Fi", "on", "off")), listOf("page")),
-            tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named")), listOf("what", "value")),
+            tool("open_app", "Open an installed app by its name. If nothing matches, the error lists what is installed.", mapOf("name" to string("App name, e.g. WhatsApp"), "finish" to finish), listOf("name")),
+            tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()), "turn" to string("To also set the page's own switch, such as dark theme or Wi-Fi", "on", "off"), "finish" to finish), listOf("page")),
+            tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named"), "finish" to finish), listOf("what", "value")),
             tool("write_message", "Open a contact's chat with a message already typed in it. Sends nothing: you then press send.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "app" to string("Which app. texts is for SMS and RCS", "texts", "whatsapp"), "text" to string("The message, exactly as it should be sent"))),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),
             tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits)),
@@ -923,7 +945,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("press", "Press a phone button.", mapOf("button" to string("Which button", "back", "home", "recents", "notifications"))),
             tool("wait", "Wait for something to load, then see the screen again.", mapOf("seconds" to integer("1 to 15"))),
             tool("look", "Get a picture of the screen, for images or anything the text does not show.", emptyMap()),
-            tool("reply_message", "Answer someone in a chat that recently sent a message, without opening the app. The phone asks the user first.", mapOf("person" to string("The chat's name, exactly as given"), "text" to string("The reply, exactly as it should be sent"))),
+            tool("reply_message", "Answer someone in a chat that recently sent a message, without opening the app. The phone asks the user first.", mapOf("person" to string("The chat's name, exactly as given"), "text" to string("The reply, exactly as it should be sent"), "finish" to finish), listOf("person", "text")),
             tool("read_messages", "Get messages the user has not seen yet, from the messaging apps they picked. With person, get everything recent from that person, seen or not. After this you can only sum up.", mapOf("person" to string("Only when the user asked about someone: their name")), emptyList()),
             SUM_UP,
             tool(
