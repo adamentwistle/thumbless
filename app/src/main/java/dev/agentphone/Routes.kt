@@ -39,6 +39,10 @@ data class Route(val name: String, val purpose: String, val say: String, val ste
         JSONObject().put("name", name).put("purpose", purpose).put("say", say).put("steps", JSONArray(steps.map { it.toJson() }))
             .apply { if (fails > 0) put("fails", fails) }
 
+    /** Whether all it does is turn one of the phone's own switches, which open_settings now does in one step. */
+    val onlyTurnsASwitch get() = steps.none { it.action in setOf("type", "paste", "enter", "open_url") } &&
+        steps.lastOrNull { it.action == "tap" }?.let { Direct.pageOf(Targets.clean(it.target)) } != null
+
     /** Marks the presses that were final when this was done by hand, so a replay stops before them whatever they are called. */
     fun marking(final: Set<String>) = copy(
         steps = steps.map { if (it.action in PRESSES && Targets.clean(it.target) in final) it.copy(commits = true) else it },

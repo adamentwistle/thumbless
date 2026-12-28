@@ -254,7 +254,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val name = input.text("name").take(60)
         // A repair has to prove itself before its earlier failures are forgotten.
         val fails = store.routes().firstOrNull { it.name == name }?.fails ?: 0
-        store.saveRoute(Route(name, input.text("purpose").take(80), input.text("say").take(200), steps, fails).marking(final))
+        val route = Route(name, input.text("purpose").take(80), input.text("say").take(200), steps, fails).marking(final)
+        if (route.onlyTurnsASwitch) return
+        store.saveRoute(route)
         Log.i(TAG, "route saved: ${steps.size} steps")
     }
 
@@ -362,7 +364,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     // ---- Tools ----
 
     private fun savedRoutes(): String? {
-        val routes = store.routes().ifEmpty { return null }
+        val routes = store.routes().filterNot { it.onlyTurnsASwitch }.ifEmpty { return null }
         return "Your saved routes, from commands that worked before:\n" + routes.joinToString("\n") { it.toJson().toString() }
     }
 

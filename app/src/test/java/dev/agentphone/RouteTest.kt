@@ -23,6 +23,13 @@ class RouteTest {
         assertFalse(Step("tap", "Dark theme").leavesAlone(false))
     }
 
+    @Test fun knowsWhichRoutesAreNoLongerNeeded() {
+        fun route(vararg steps: Step) = Route("a", "a", "a", steps.toList())
+        assertTrue(route(Step("press", value = "notifications"), Step("tap", "Bluetooth.", value = "on"), Step("press", value = "back")).onlyTurnsASwitch)
+        assertFalse(route(Step("open_app", value = "Clock"), Step("tap", "Timers")).onlyTurnsASwitch)
+        assertFalse(route(Step("open_app", value = "Messages"), Step("tap", "Location"), Step("type", "Text", value = "{message}")).onlyTurnsASwitch)
+    }
+
     @Test fun aRouteFromANewerVersionIsLeftOut() {
         val good = Route("a", "Open the clock", "Open the clock", listOf(Step("open_app", value = "Clock"), Step("tap", "Timer"))).toJson()
         val strange = """{"name":"b","purpose":"b","steps":[{"action":"think_hard"}]}"""
