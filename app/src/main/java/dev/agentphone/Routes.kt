@@ -1,6 +1,7 @@
 package dev.agentphone
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** One step of a route. Things on screen are named, not numbered, so a route works another day. */
@@ -49,6 +50,20 @@ data class Route(val name: String, val purpose: String, val say: String, val ste
             if (step.action !in PRESSES) return false
             val typed = steps.take(index).any { it.action == "type" || it.action == "paste" }
             return step.commits || (typed && steps.drop(index + 1).none { it.action != "wait" })
+        }
+
+        /** Leaves out any it can't read, such as one from a newer version. */
+        fun list(json: String): List<Route> {
+            val all = JSONArray(json)
+            return (0 until all.length()).mapNotNull {
+                try {
+                    from(all.getJSONObject(it))
+                } catch (e: ToolError) {
+                    null
+                } catch (e: JSONException) {
+                    null
+                }
+            }
         }
 
         fun from(json: JSONObject): Route {

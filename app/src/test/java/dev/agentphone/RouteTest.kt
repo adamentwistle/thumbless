@@ -23,6 +23,13 @@ class RouteTest {
         assertFalse(Step("tap", "Dark theme").leavesAlone(false))
     }
 
+    @Test fun aRouteFromANewerVersionIsLeftOut() {
+        val good = Route("a", "Open the clock", "Open the clock", listOf(Step("open_app", value = "Clock"), Step("tap", "Timer"))).toJson()
+        val strange = """{"name":"b","purpose":"b","steps":[{"action":"think_hard"}]}"""
+        assertEquals(listOf("a"), Route.list("[$good,$strange,{}]").map { it.name })
+        assertEquals(emptyList<Route>(), Route.list("[]"))
+    }
+
     @Test fun refusesToGuess() {
         val two = listOf(c("Nadia Work"), c("Nadia Home"))
         assertNull(Targets.pick(two, "Nadia", "", false))

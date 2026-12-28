@@ -196,15 +196,15 @@ class Store(context: Context) {
 
     fun clearLessons() = prefs.edit().remove("lessons").apply()
 
-    /** Newest last. */
-    fun routes(): List<Route> {
-        val list = JSONArray(prefs.getString("routes", "[]")!!)
-        return List(list.length()) { Route.from(list.getJSONObject(it)) }
-    }
+    /**
+     * Newest last. Those saved up to version 0.12 stay where they were as well, because that version can't read the
+     * kinds of step added since, and someone may go back to it.
+     */
+    fun routes(): List<Route> = Route.list(prefs.getString(ROUTES, null) ?: prefs.getString("routes", null) ?: "[]")
 
     fun saveRoute(route: Route) {
         val kept = (routes().filter { it.name != route.name } + route).takeLast(30)
-        prefs.edit().putString("routes", JSONArray(kept.map { it.toJson() }).toString()).apply()
+        prefs.edit().putString(ROUTES, JSONArray(kept.map { it.toJson() }).toString()).apply()
     }
 
     /** Counts a saved route going wrong. After three in a row it costs more time than it saves, so it is dropped. */
@@ -215,13 +215,13 @@ class Store(context: Context) {
     private fun changeRoute(name: String, change: (Route) -> Route?) {
         val now = routes()
         val next = now.mapNotNull { if (it.name == name) change(it) else it }
-        if (next != now) prefs.edit().putString("routes", JSONArray(next.map { it.toJson() }).toString()).apply()
+        if (next != now) prefs.edit().putString(ROUTES, JSONArray(next.map { it.toJson() }).toString()).apply()
     }
 
     fun removeRoute(name: String) =
-        prefs.edit().putString("routes", JSONArray(routes().filter { it.name != name }.map { it.toJson() }).toString()).apply()
+        prefs.edit().putString(ROUTES, JSONArray(routes().filter { it.name != name }.map { it.toJson() }).toString()).apply()
 
-    fun clearRoutes() = prefs.edit().remove("routes").apply()
+    fun clearRoutes() = prefs.edit().remove("routes").putString(ROUTES, "[]").apply()
 
     fun routines(): List<Routine> {
         val list = JSONArray(prefs.getString("routines", "[]")!!)
@@ -246,6 +246,7 @@ class Store(context: Context) {
 
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
+        private const val ROUTES = "routes_13"
         val CLAUDE = listOf(
             Model("claude-sonnet-5-6", "Sonnet 5.6", "Recommended. Quickest and most reliable in testing"),
             Model("claude-opus-5-6", "Opus 5.6", "Most capable, for unusual jobs"),
