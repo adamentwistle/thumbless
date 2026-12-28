@@ -247,6 +247,9 @@ Sonnet 5.6 is the default. These are the median times from the Android 17 emulat
 The last column was affected by chats left over from earlier runs, and it is why Thumbless now checks your contacts.
 With that in place, the three models tested again (Sonnet, Opus and Luna) asked every time.
 
+Version 0.13 is quicker. With Sonnet 5.6, again on the emulator, texting someone takes about 6 seconds, not counting the wait
+for your yes, setting a timer 2, and opening a page and sending its link about 12. The other models haven't been timed on it.
+
 Since version 0.8, Sonnet 5.6, GPT-6.2 Sol, Gemini 4 Neon and Grok 4.7 have also passed a short test through OpenRouter:
 opening the right part of an app and asking which Sam. All but Sonnet were also tested sending a message there. You can pick
 any other model that supports tools, but small ones often lose their way.
