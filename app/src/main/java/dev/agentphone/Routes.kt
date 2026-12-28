@@ -41,7 +41,7 @@ data class Route(val name: String, val purpose: String, val say: String, val ste
 
     /** Whether all it does is turn one of the phone's own switches, which open_settings now does in one step. */
     val onlyTurnsASwitch get() = steps.none { it.action in setOf("type", "paste", "enter", "open_url") } &&
-        steps.lastOrNull { it.action == "tap" }?.let { Direct.pageOf(Targets.clean(it.target)) } != null
+        steps.lastOrNull { it.action == "tap" }?.let { Direct.pageOf(Targets.clean(it.target)) }.let { it != null && it != "do_not_disturb" }
 
     /** Marks the presses that were final when this was done by hand, so a replay stops before them whatever they are called. */
     fun marking(final: Set<String>) = copy(

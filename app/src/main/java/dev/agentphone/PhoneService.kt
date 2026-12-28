@@ -469,12 +469,28 @@ class PhoneService : AccessibilityService() {
         return false
     }
 
+    /** Lately do not disturb is one of several modes, behind a tile named after them or after the one that is on. */
+    private fun turnMode(on: Boolean): String? {
+        fun press(name: Regex): Boolean {
+            describeScreen()
+            val found = elements.values.firstOrNull { it.node.isClickable && !it.node.isCheckable && name.containsMatchIn(it.label.substringBefore(" | ")) } ?: return false
+            tap(found, long = false)
+            settle(2500)
+            return true
+        }
+        val disturb = Regex("\\bdisturb\\b", RegexOption.IGNORE_CASE)
+        if (!press(Regex("\\b(modes?|disturb)\\b", RegexOption.IGNORE_CASE))) return null
+        // Some phones turn it straight from the tile.
+        if (Direct.isOn(this, "do_not_disturb") != on && !press(disturb)) return null
+        return if (becomes(on) { Direct.isOn(this, "do_not_disturb") }) "Done, and checked: do not disturb is ${if (on) "on" else "off"}." else null
+    }
+
     /** The same by the switch in quick settings, for a page we can't read. */
     fun turnTile(page: String, on: Boolean): String? {
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         settle(2500)
         try {
-            return turn(page, on)
+            return if (page == "do_not_disturb") turnMode(on) ?: turn(page, on) else turn(page, on)
         } finally {
             performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
             settle(1500, 200)

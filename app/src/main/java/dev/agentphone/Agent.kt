@@ -474,13 +474,13 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 val page = input.text("page")
                 if (input.has("turn") && Direct.isOn(phone, page) == Direct.onOff(input.text("turn"))) return "It is ${input.text("turn")} already, so nothing was changed.".also { sure = true }
                 // Android 17 hides some of these switches in Settings from apps like this one, but not in quick settings.
-                val tile = mapOf("wifi" to "Wi-Fi", "airplane_mode" to "airplane mode", "bluetooth" to "Bluetooth")[page]
+                val tile = mapOf("wifi" to "Wi-Fi", "airplane_mode" to "airplane mode", "bluetooth" to "Bluetooth", "do_not_disturb" to "do not disturb")[page]
                 if (tile != null && input.has("turn")) {
                     val on = Direct.onOff(input.text("turn"))
                     show("Turning $tile ${if (on) "on" else "off"}")
                     phone.turnTile(page, on)?.let { how ->
                         // Without a connection the model can't be asked how to put this.
-                        if (page != "bluetooth") cutOff = "${tile.replaceFirstChar(Char::uppercase)} is ${if (on) "on" else "off"}."
+                        if (page == "wifi" || page == "airplane_mode") cutOff = "${tile.replaceFirstChar(Char::uppercase)} is ${if (on) "on" else "off"}."
                         sure = true
                         return how
                     }

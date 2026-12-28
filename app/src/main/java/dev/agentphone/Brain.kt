@@ -151,8 +151,10 @@ class ClaudeBrain(key: String, private val server: String?, private val model: S
         val source = BetaBase64ImageSource.builder()
             .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG).data(Base64.encodeToString(result.jpeg, Base64.NO_WRAP)).build()
         val picture = BetaToolResultBlockParam.Content.Block.ofImage(BetaImageBlockParam.builder().source(source).build())
-        val words = if (result.text.isEmpty()) null else BetaToolResultBlockParam.Content.Block.ofText(BetaTextBlockParam.builder().text(result.text).build())
-        return out.isError(result.failed).contentOfBlocks(listOfNotNull(words, picture)).build()
+        // Claude refuses a picture in a result that is marked as an error, so there the words have to say it.
+        val text = (if (result.failed) "FAILED: " else "") + result.text
+        val words = if (text.isEmpty()) null else BetaToolResultBlockParam.Content.Block.ofText(BetaTextBlockParam.builder().text(text).build())
+        return out.contentOfBlocks(listOfNotNull(words, picture)).build()
     }
 
     private fun explain(e: AnthropicException): String {
