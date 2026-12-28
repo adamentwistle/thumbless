@@ -174,6 +174,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var chats = emptyList<CatchUp.Chat>()
     private var items = emptyList<CatchUp.Item>()
 
+    /** What to say if switching something off also cut the connection to the model. */
+    private var cutOff: String? = null
+
     /** Set when the summary is ready, which ends the command. */
     private var summary: String? = null
 
@@ -261,6 +264,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         refusedByUser = false
         chats = emptyList()
         summary = null
+        cutOff = null
         val began = SystemClock.elapsedRealtime()
         // Two devices handing the same command back and forth would never end.
         computer = if (fromComputer) null else store.computer()
@@ -276,12 +280,19 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     People.hint(phone, command),
                     MessageListener.hint(command),
                     "The phone's clock says ${LocalDateTime.now().format(CLOCK)}. The user says: $command",
+                    "The phone now: ${Direct.state(phone)}.",
                     "Current screen:\n" + screen(),
                 ),
             )
             repeat(MAX_STEPS) {
                 checkStopped()
-                val reply = brain.next(SYSTEM, tools, history)
+                val reply = try {
+                    brain.next(SYSTEM, tools, history)
+                } catch (e: BrainError) {
+                    history.clear()
+                    if (stopped) throw e
+                    return cutOff ?: throw e
+                }
                 checkStopped()
                 Log.i(TAG, "usage ${reply.usage}")
                 when (reply.ending) {
@@ -411,7 +422,26 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             }
             "open_settings" -> {
                 show("Opening settings")
-                if (!Direct.openSettings(phone, input.text("page"))) return "This phone doesn't have that page by itself, so this is the front of Settings."
+                val page = input.text("page")
+                if (input.has("turn") && Direct.isOn(phone, page) == Direct.onOff(input.text("turn"))) return "It is ${input.text("turn")} already, so nothing was changed."
+                // Android 17 hides some of these switches in Settings from apps like this one, but not in quick settings.
+                val tile = mapOf("wifi" to "Wi-Fi", "airplane_mode" to "airplane mode", "bluetooth" to "Bluetooth")[page]
+                if (tile != null && input.has("turn")) {
+                    val on = Direct.onOff(input.text("turn"))
+                    show("Turning $tile ${if (on) "on" else "off"}")
+                    phone.turnTile(page, on)?.let { how ->
+                        // Without a connection the model can't be asked how to put this.
+                        if (page != "bluetooth") cutOff = "${tile.replaceFirstChar(Char::uppercase)} is ${if (on) "on" else "off"}."
+                        return how
+                    }
+                }
+                if (!Direct.openSettings(phone, page)) return "This phone doesn't have that page by itself, so this is the front of Settings."
+                if (!input.has("turn")) return "Done."
+                val on = Direct.onOff(input.text("turn"))
+                if (!Direct.hasSwitch(page)) return "That page has no one switch to turn. Find the right one below."
+                show("Turning ${page.replace('_', ' ')} ${if (on) "on" else "off"}")
+                phone.settle()
+                return phone.turn(page, on) ?: "The page is open, but its switch wasn't found or didn't change. Android hides some switches from this list: if it isn't below, use look and tap_at."
             }
             "write_message" -> {
                 show("Writing to ${input.text("person")}")
@@ -540,9 +570,11 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                         if (on != null && step.leavesAlone(on)) {
                             switched += "The switch “${step.target}” was already ${step.value}, so it was left alone."
                         } else {
-                            // Without a value there is no telling which way it should go, so say what was done.
-                            if (on != null) switched += if (step.value.isEmpty()) "The switch “${step.target}” was ${if (on) "on" else "off"} before that tap. If that was already right, tap it again." else "The switch “${step.target}” is now ${step.value}."
                             phone.tap(target, long = false)
+                            // Without a value there is no telling which way it should go, so say what was done.
+                            if (on != null && step.value.isEmpty()) switched += "The switch “${step.target}” was ${if (on) "on" else "off"} before that tap. If that was already right, tap it again."
+                            else if (on != null && !phone.becomes(!on) { if (target.node.refresh()) target.node.isChecked else null }) switched += "The switch “${step.target}” was tapped, but it doesn't show ${step.value}. Check before saying it is."
+                            else if (on != null) switched += "The switch “${step.target}” now shows ${step.value}."
                         }
                     }
                     "long_press" -> phone.tap(target!!, long = true)
@@ -791,7 +823,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val SYSTEM = """
             You operate the user's Android phone for them. They gave a command by voice or text; carry it out using the tools, then finish with one or two short sentences, which are read aloud.
 
-            For timers, alarms, the torch, volume and playback use control, and for anything in the phone's settings begin with open_settings: both are far quicker than finding the way through apps.
+            For timers, alarms, the torch, volume and playback use control, and for anything in the phone's settings begin with open_settings, even when a saved route does the same: both are far quicker than finding the way through apps.
 
             After every action you get the new screen as text, once it has stopped changing. Each element has a number, which is only valid for the latest screen. If the text does not show what you need, use look for a picture.
 
@@ -877,7 +909,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
             tool("save_route", "Save how to do a kind of command. Only call this when asked to.", mapOf("name" to string("Short name, e.g. whatsapp_send_message"), "purpose" to string("What it does, in 2 to 5 words without personal details, e.g. Send a WhatsApp message"), "say" to string("How the user would ask for it, with the same {blanks}, e.g. Text {person} on WhatsApp: {message}"), "steps" to steps)),
             tool("open_app", "Open an installed app by its name. If nothing matches, the error lists what is installed.", mapOf("name" to string("App name, e.g. WhatsApp"))),
-            tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()))),
+            tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()), "turn" to string("To also set the page's own switch, such as dark theme or Wi-Fi", "on", "off")), listOf("page")),
             tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named")), listOf("what", "value")),
             tool("write_message", "Open a contact's chat with a message already typed in it. Sends nothing: you then press send.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "app" to string("Which app. texts is for SMS and RCS", "texts", "whatsapp"), "text" to string("The message, exactly as it should be sent"))),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),

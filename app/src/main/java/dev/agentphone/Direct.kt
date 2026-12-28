@@ -1,15 +1,27 @@
 package dev.agentphone
 
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.KeyEvent
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** Things Android does when asked, with no screens to find a way through. */
 object Direct {
@@ -41,6 +53,61 @@ object Direct {
         "about_phone" to Settings.ACTION_DEVICE_INFO_SETTINGS,
         "all" to Settings.ACTION_SETTINGS,
     )
+
+    /** What the switch a page is about is called, for pages that have more than one. */
+    private val SWITCHES = mapOf(
+        "wifi" to "wi.?fi|wlan", "bluetooth" to "bluetooth", "airplane_mode" to "airplane|aeroplane|flight", "hotspot" to "hotspot",
+        "dark_theme" to "dark", "night_light" to "night|eye comfort", "do_not_disturb" to "disturb", "battery_saver" to "saver|saving",
+        "location" to "location",
+    ).mapValues { Regex(it.value, RegexOption.IGNORE_CASE) }
+
+    fun hasSwitch(page: String) = page in SWITCHES
+
+    private fun onWifi(context: Context): Boolean {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        return network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
+    /** Whether the thing really is on, where Android says. A switch on screen can lag behind, or spring back. */
+    fun isOn(context: Context, page: String): Boolean? {
+        fun global(name: String) = Settings.Global.getInt(context.contentResolver, name, 0) != 0
+        return when (page) {
+            // Android 17's own switch only disconnects and leaves the radio on, so "enabled" alone says little.
+            "wifi" -> if (!context.getSystemService(WifiManager::class.java).isWifiEnabled) false else if (onWifi(context)) true else null
+            "airplane_mode" -> global(Settings.Global.AIRPLANE_MODE_ON)
+            "bluetooth" -> global(Settings.Global.BLUETOOTH_ON)
+            "dark_theme" -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            "do_not_disturb" -> context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+            "battery_saver" -> context.getSystemService(PowerManager::class.java).isPowerSaveMode
+            "location" -> context.getSystemService(LocationManager::class.java).isLocationEnabled
+            else -> null
+        }
+    }
+
+    /** Which of the switches called [labels] turns the thing on [page] on, or null if that isn't plain. */
+    fun switchFor(page: String, labels: List<String>): Int? {
+        val named = labels.indices.filter { SWITCHES[page]?.containsMatchIn(labels[it]) == true }
+        return named.singleOrNull() ?: labels.indices.singleOrNull()?.takeIf { labels[0].isBlank() }
+    }
+
+    /** How the phone is set just now, so a question about it needs no looking around. */
+    fun state(context: Context): String {
+        fun on(page: String) = if (isOn(context, page) == true) "on" else "off"
+        val battery = context.getSystemService(BatteryManager::class.java)
+        val audio = context.getSystemService(AudioManager::class.java)
+        val alarm = context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime
+        return listOfNotNull(
+            "battery ${battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%${if (battery.isCharging) ", charging" else ""}",
+            "airplane mode ${on("airplane_mode")}",
+            "Wi-Fi " + when (isOn(context, "wifi")) { true -> "connected"; false -> "off"; null -> "not connected" },
+            "Bluetooth ${on("bluetooth")}",
+            "dark theme ${on("dark_theme")}",
+            "do not disturb ${on("do_not_disturb")}",
+            "ringer " + when (audio.ringerMode) { AudioManager.RINGER_MODE_SILENT -> "silent"; AudioManager.RINGER_MODE_VIBRATE -> "on vibrate"; else -> "on" },
+            "media volume ${audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}%",
+            alarm?.let { "next alarm " + DateTimeFormatter.ofPattern("EEEE HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it)) },
+        ).joinToString()
+    }
 
     /** False if this phone doesn't have that page by itself, and the front page of Settings was opened instead. */
     fun openSettings(context: Context, page: String): Boolean {

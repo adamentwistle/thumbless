@@ -2,6 +2,7 @@ package dev.agentphone
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,15 @@ class DirectTest {
     @Test fun nonsenseIsRefused() {
         for (value in listOf("", "loud", "101", "-5")) assertThrows(ToolError::class.java) { Direct.level(value, 5, 15) }
         assertThrows(ToolError::class.java) { Direct.onOff("maybe") }
+    }
+
+    @Test fun findsTheSwitchAPageIsAbout() {
+        assertEquals(1, Direct.switchFor("airplane_mode", listOf("Mobile data", "Airplane mode")))
+        assertEquals(0, Direct.switchFor("dark_theme", listOf("Use Dark theme")))
+        assertEquals(0, Direct.switchFor("dark_theme", listOf(""))) // The only one, and it has no name.
+        assertNull(Direct.switchFor("dark_theme", listOf("Bold text"))) // Something else altogether.
+        assertNull(Direct.switchFor("wifi", listOf("Wi-Fi", "Wi-Fi calling")))
+        assertNull(Direct.switchFor("wifi", emptyList()))
     }
 
     @Test fun switches() {

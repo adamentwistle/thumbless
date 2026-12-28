@@ -111,17 +111,21 @@ class PhoneService : AccessibilityService() {
             if (now - start > maxMs) return
             val last = if (now - lastEventAt > 200 && currentPackage() == SYSTEM_UI) maxOf(lastEventAt, systemEventAt) else lastEventAt
             val quiet = if (last >= start) minOf(quietMs, 280) else quietMs
-            if (now - maxOf(last, start) > quiet && readable()) return
+            val still = now - maxOf(last, start) - quiet
+            if (still > 0 && (readable() || still > 900)) return
         }
     }
 
+    /** The window that turned out to be one Android doesn't let us read, such as its page of Wi-Fi networks. */
+    private var hidden = -1
+
     /**
-     * Whether the window in front can be read. Just after an app opens Android may hand over an empty one, and go
-     * on doing so from its cache for as long as nobody clears that.
+     * Whether the window in front can be read, or is known not to be, so that waiting is no use. Just after an app
+     * opens Android may hand over an empty one, and go on doing so from its cache for as long as nobody clears that.
      */
     private fun readable(): Boolean {
         val front = appWindows().firstOrNull { it.isActive } ?: return false
-        if (front.root != null) return true
+        if (front.id == hidden || front.root != null) return true
         clearCache()
         return false
     }
@@ -163,8 +167,12 @@ class PhoneService : AccessibilityService() {
      */
     fun describeScreen(): String {
         if (locked) return "The phone is locked. Only the user can unlock it."
-        for (wait in 1..15) {
-            if (readable()) break
+        var waits = 0
+        while (!readable()) {
+            if (++waits > 8) {
+                hidden = appWindows().firstOrNull { it.isActive }?.id ?: -1
+                break
+            }
             Thread.sleep(80)
         }
         val found = LinkedHashMap<Int, Element>()
@@ -194,7 +202,7 @@ class PhoneService : AccessibilityService() {
             return
         }
         val actionable = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable || node.isCheckable
-        val own = ownText(node)
+        val own = ownText(node).ifEmpty { if (node.isCheckable) rowText(node) else "" }
         // A clickable row often has its text in children; give the row that text and skip them.
         val merged = if (own.isEmpty() && actionable && !node.isScrollable) childText(node) else ""
         val label = own.ifEmpty { merged }
@@ -238,6 +246,18 @@ class PhoneService : AccessibilityService() {
             description.isEmpty() || description == text -> text
             else -> "$text ($description)"
         }
+    }
+
+    /** A switch often has no name of its own, only that of the row it sits in. */
+    private fun rowText(node: AccessibilityNodeInfo): String {
+        var row = node.parent
+        for (level in 1..3) {
+            val here = row ?: return ""
+            if (here.isScrollable) return ""
+            ownText(here).ifEmpty { childText(here) }.substringBefore(" | ").let { if (it.isNotEmpty()) return it }
+            row = here.parent
+        }
+        return ""
     }
 
     private fun childText(node: AccessibilityNodeInfo, depth: Int = 0): String {
@@ -338,6 +358,49 @@ class PhoneService : AccessibilityService() {
         describeScreen()
         return elements.values.singleOrNull {
             it.pkg == old.pkg && it.label == old.label && it.node.viewIdResourceName == old.node.viewIdResourceName
+        }
+    }
+
+    /** Puts the switch that [page] of Settings is about the way it is wanted. Null if there is no telling which switch that is. */
+    fun turn(page: String, on: Boolean): String? {
+        val end = SystemClock.uptimeMillis() + 2500
+        fun find(): Element? {
+            describeScreen()
+            val switches = elements.values.filter { it.node.isCheckable }
+            return Direct.switchFor(page, switches.map { it.label })?.let { switches[it] }
+        }
+        var found = find()
+        while (found == null && SystemClock.uptimeMillis() < end) { Thread.sleep(150); found = find() }
+        if (Direct.isOn(this, page) == null && found?.node?.isChecked == on) return "It is ${if (on) "on" else "off"} already, so nothing was changed."
+        for (attempt in 1..2) {
+            tap(found ?: return null, long = false)
+            if (becomes(on) { Direct.isOn(this, page) ?: find()?.node?.isChecked }) return "Done, and checked: ${page.replace('_', ' ')} is ${if (on) "on" else "off"}."
+            found = find()
+        }
+        return null
+    }
+
+    /** Whether a switch that was tapped ends up [on] and stays so. Some spring back when the phone won't have it. */
+    fun becomes(on: Boolean, now: () -> Boolean?): Boolean {
+        val end = SystemClock.uptimeMillis() + 3000
+        while (SystemClock.uptimeMillis() < end) {
+            Thread.sleep(200)
+            if (now() != on) continue
+            Thread.sleep(500)
+            if (now() == on) return true
+        }
+        return false
+    }
+
+    /** The same by the switch in quick settings, for a page we can't read. */
+    fun turnTile(page: String, on: Boolean): String? {
+        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        settle(2500)
+        try {
+            return turn(page, on)
+        } finally {
+            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            settle(1500, 200)
         }
     }
 
