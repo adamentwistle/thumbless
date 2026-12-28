@@ -164,6 +164,7 @@ class Wake(private val service: PhoneService, private val store: Store) {
                 val chunk = ShortArray(RATE / 10)
                 val gain = Gain()
                 val recent = ArrayDeque<FloatArray>() // Two seconds, overwritten all the time.
+                val rested = ArrayDeque<FloatArray>()
                 while (running) {
                     val count = microphone.read(chunk, 0, chunk.size)
                     if (count <= 0) return
@@ -175,9 +176,18 @@ class Wake(private val service: PhoneService, private val store: Store) {
                     recent.addLast(FloatArray(count) { chunk[it] / 32768f })
                     if (recent.size > 20) recent.removeFirst()
                     val sound = gain.lift(chunk, count)
+                    // Working through silence costs a quarter of a processor core for nothing. The last moment of it is
+                    // kept, because a word starts more softly than it goes on.
+                    if (quiet > 10) {
+                        rested.addLast(sound)
+                        if (rested.size > 5) rested.removeFirst()
+                        continue
+                    }
+                    val sounds = rested + sound
+                    rested.clear()
                     val heard = listOf(steady, fresh).map { stream ->
                         var found = false
-                        stream.acceptWaveform(sound, RATE)
+                        for (one in sounds) stream.acceptWaveform(one, RATE)
                         while (spotter.isReady(stream)) {
                             spotter.decode(stream)
                             if (spotter.getResult(stream).keyword.isNotEmpty()) found = true

@@ -78,7 +78,7 @@ class MainActivity : Activity() {
         connect = Connect(this, store) { refresh() }
         window.setDecorFitsSystemWindows(false)
         val root = FrameLayout(this)
-        root.addView(LightView(this, LightView.HOME, 30), MATCH_PARENT, MATCH_PARENT)
+        root.addView(LightView(this, LightView.HOME, LightView.SLOW), MATCH_PARENT, MATCH_PARENT)
         home = home()
         root.addView(home, MATCH_PARENT, MATCH_PARENT)
         listening = listeningScreen()

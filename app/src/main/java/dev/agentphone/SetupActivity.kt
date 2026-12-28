@@ -61,7 +61,7 @@ class SetupActivity : Activity() {
         }
         setContentView(
             FrameLayout(this).apply {
-                addView(LightView(context, LightView.HOME, 30), MATCH_PARENT, MATCH_PARENT)
+                addView(LightView(context, LightView.HOME, LightView.SLOW), MATCH_PARENT, MATCH_PARENT)
                 addView(scroll, MATCH_PARENT, MATCH_PARENT)
             },
         )

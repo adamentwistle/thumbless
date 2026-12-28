@@ -55,6 +55,9 @@ class LightView(context: Context, source: String, private val framesPerSecond: I
     }
 
     companion object {
+        /** Frames a second for the home light, which drifts too slowly for more to be seen. */
+        const val SLOW = 12
+
         private const val COMMON = """
             uniform float2 size;
             uniform float time;

@@ -803,7 +803,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
         val asked = SystemClock.elapsedRealtime()
         val sendingTo = writingTo?.takeIf { typed.isNotEmpty() && Regex("\\bsend\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) }
-        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (name.length <= 14) "Press $name" else "Yes, press it")
+        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
         writingTo = null
         if (!yes) {
