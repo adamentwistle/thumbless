@@ -133,9 +133,13 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 "Stopped."
             } catch (e: BrainError) {
                 if (stopped) "Stopped." else e.message!!
-            } catch (e: RuntimeException) {
+            } catch (e: ToolError) {
                 Log.e(TAG, "Task failed", e)
-                if (stopped) "Stopped." else "Something went wrong: ${e.message}"
+                if (stopped) "Stopped." else e.message!!
+            } catch (e: Throwable) {
+                // Whatever it was, the command is over. Left uncaught, it would seem to be running for ever.
+                Log.e(TAG, "Task failed", e)
+                if (stopped) "Stopped." else "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
             }
             Thread.interrupted() // Clear the flag so this thread can run the next command.
             if (answer == "Stopped.") history.clear()
