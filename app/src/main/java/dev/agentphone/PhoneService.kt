@@ -489,7 +489,8 @@ class PhoneService : AccessibilityService() {
             return true
         }
         val disturb = Regex("\\bdisturb\\b", RegexOption.IGNORE_CASE)
-        if (!press(Regex("\\b(modes?|disturb)\\b", RegexOption.IGNORE_CASE))) return null
+        // Never just anything with “mode” in it, which could be airplane mode.
+        if (!press(disturb) && !press(Regex("^modes?( and routines)?$", RegexOption.IGNORE_CASE))) return null
         // Some phones turn it straight from the tile.
         if (Direct.isOn(this, "do_not_disturb") != on && !press(disturb)) return null
         return if (becomes(on) { Direct.isOn(this, "do_not_disturb") }) "Done, and checked: do not disturb is ${if (on) "on" else "off"}." else null

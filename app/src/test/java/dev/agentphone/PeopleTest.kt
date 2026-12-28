@@ -34,6 +34,14 @@ class PeopleTest {
         assertEquals("+447700900123", People.one(found, "Sam").digits)
     }
 
+    @Test fun asksWhichNumberToCall() {
+        val home = People.Number(1, "02079460000", mobile = false, preferred = false, kind = "Home")
+        val mobile = People.Number(1, "07700900123", mobile = true, preferred = true, kind = "Mobile")
+        assertEquals("02079460000", People.toCall(listOf(home, mobile), "Mum", "home").digits)
+        assertEquals("02079460000", People.toCall(listOf(home), "Mum", "").digits)
+        for (kind in listOf("", "work")) assertThrows(ToolError::class.java) { People.toCall(listOf(home, mobile), "Mum", kind) }
+    }
+
     @Test fun neverGuessesWhoOrWhichNumber() {
         for (found in listOf(
             emptyList(),

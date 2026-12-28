@@ -7,7 +7,7 @@ package dev.agentphone
 object Safety {
     private val risky = Regex(
         "\\b(send|reply|post|publish|tweet|share now|pay|buy|purchase|order|checkout|check out|book|" +
-            "subscribe|transfer|donate|delete|remove|erase|uninstall|reset|block|call|video call|voice call|" +
+            "subscribe|transfer|donate|delete|remove|erase|uninstall|reset|block|call|dial|video call|voice call|" +
             "confirm|submit|install|sign out|log out|allow|grant)\\b",
         RegexOption.IGNORE_CASE,
     )

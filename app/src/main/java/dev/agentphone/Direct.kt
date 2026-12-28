@@ -62,6 +62,12 @@ object Direct {
         "location" to "location",
     ).mapValues { Regex(it.value, RegexOption.IGNORE_CASE) }
 
+    /** Whether a switch called this is the page's own one. The whole name counts: “Wi-Fi calling” is something else. */
+    private fun named(page: String, label: String): Boolean {
+        val name = label.substringBefore(" | ").substringBefore(',').trim(' ', '.')
+        return SWITCHES[page]?.let { Regex("((use|turn on|do not|wi.?fi|battery|power|mobile|portable|extreme) )*(${it.pattern})( (mode|theme|light|shield|saver|comfort))?", RegexOption.IGNORE_CASE).matches(name) } == true
+    }
+
     fun hasSwitch(page: String) = page in SWITCHES
 
     private fun onWifi(context: Context): Boolean {
@@ -87,14 +93,12 @@ object Direct {
 
     /** The page a switch with this name belongs to, so that its real state can be checked. Null unless it is plainly one of them. */
     fun pageOf(label: String): String? {
-        val name = label.substringBefore(" | ").substringBefore(',').trim(' ', '.')
-        return if (name.length > 24) null else SWITCHES.entries.filter { it.value.containsMatchIn(name) }.singleOrNull()?.key
+        return SWITCHES.keys.filter { named(it, label) }.singleOrNull()
     }
 
     /** Which of the switches called [labels] turns the thing on [page] on, or null if that isn't plain. */
     fun switchFor(page: String, labels: List<String>): Int? {
-        val named = labels.indices.filter { SWITCHES[page]?.containsMatchIn(labels[it]) == true }
-        return named.singleOrNull() ?: labels.indices.singleOrNull()?.takeIf { labels[0].isBlank() }
+        return labels.indices.filter { named(page, labels[it]) }.singleOrNull() ?: labels.indices.singleOrNull()?.takeIf { labels[0].isBlank() }
     }
 
     /** How the phone is set just now, so a question about it needs no looking around. */
@@ -198,8 +202,9 @@ object Direct {
     private fun volume(context: Context, value: String): Done {
         val audio = context.getSystemService(AudioManager::class.java)
         val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, level(value, audio.getStreamVolume(AudioManager.STREAM_MUSIC), most), AudioManager.FLAG_SHOW_UI)
-        return Done("The media volume is now ${audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / most}%. The ringer and alarms have their own, under open_settings sound.")
+        val wanted = level(value, audio.getStreamVolume(AudioManager.STREAM_MUSIC), most)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, wanted, AudioManager.FLAG_SHOW_UI)
+        return Done("The media volume is now ${audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / most}%. The ringer and alarms have their own, under open_settings sound.", sure = audio.getStreamVolume(AudioManager.STREAM_MUSIC) == wanted) // Android caps it for headphones.
     }
 
     private fun media(context: Context, value: String): Done {
@@ -219,7 +224,7 @@ object Direct {
         // Pressing play with nothing to play does nothing, and Android doesn't say so.
         return when {
             value.trim().lowercase() == "pause" -> if (playing) Done("Something is still playing.", sure = false) else if (before) Done("Paused.") else Done("Nothing was playing.", sure = false)
-            playing -> Done("Something is playing now.", sure = before || key == KeyEvent.KEYCODE_MEDIA_PLAY)
+            playing -> Done("Something is playing now.", sure = key == KeyEvent.KEYCODE_MEDIA_PLAY) // Nothing says whether the track changed.
             else -> Done("Nothing is playing. Open the app the user wants and start it there.", sure = false)
         }
     }

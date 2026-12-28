@@ -30,7 +30,8 @@ class DirectTest {
         assertEquals(0, Direct.switchFor("dark_theme", listOf("Use Dark theme")))
         assertEquals(0, Direct.switchFor("dark_theme", listOf(""))) // The only one, and it has no name.
         assertNull(Direct.switchFor("dark_theme", listOf("Bold text"))) // Something else altogether.
-        assertNull(Direct.switchFor("wifi", listOf("Wi-Fi", "Wi-Fi calling")))
+        assertEquals(0, Direct.switchFor("wifi", listOf("Wi-Fi", "Wi-Fi calling")))
+        assertNull(Direct.switchFor("wifi", listOf("Wi-Fi calling", "Wi-Fi scanning")))
         assertNull(Direct.switchFor("wifi", emptyList()))
     }
 
@@ -38,7 +39,12 @@ class DirectTest {
         assertEquals("bluetooth", Direct.pageOf("Bluetooth."))
         assertEquals("wifi", Direct.pageOf("Wi-Fi,AndroidWifi"))
         assertEquals("dark_theme", Direct.pageOf("Use dark theme | Off"))
-        assertNull(Direct.pageOf("Quick Share"))
+        assertEquals("airplane_mode", Direct.pageOf("Airplane mode"))
+        assertEquals("do_not_disturb", Direct.pageOf("Do Not Disturb"))
+        assertEquals("battery_saver", Direct.pageOf("Battery Saver"))
+        assertEquals("night_light", Direct.pageOf("Night Light"))
+        assertEquals("hotspot", Direct.pageOf("Wi-Fi hotspot"))
+        for (other in listOf("Quick Share", "Wi-Fi calling", "Bluetooth scanning", "Location history")) assertNull(other, Direct.pageOf(other))
         assertNull(Direct.pageOf("Use Bluetooth when Wi-Fi is off and nothing else is near"))
     }
 

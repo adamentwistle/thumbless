@@ -182,6 +182,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var writingTo: String? = null
     private var writingIn: String? = null
 
+    /** Who the dialler was just opened for. Until something else is opened, any press there could ring them. */
+    private var calling: String? = null
+
     /** An answer from the computer that is for the user as it is. */
     private var relay: String? = null
 
@@ -285,6 +288,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         summary = null
         cutOff = null
         writingTo = null
+        calling = null
         val began = SystemClock.elapsedRealtime()
         // Two devices handing the same command back and forth would never end.
         computer = if (fromComputer) null else store.computer()
@@ -392,6 +396,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         relay = null
         val opened = writingTo
         writingTo = null // Until this is known to have left that chat in front.
+        if (call.name !in setOf("tap", "tap_at", "look", "wait", "long_press")) calling = null
         try {
             if (call.name in setOf("tap", "press_enter", "type_text")) writingTo = opened
             val input = Input(call.input)
@@ -496,7 +501,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "open_contact" -> {
                 val dial = input.flag("dial")
                 show(if (dial) "Dialling ${input.text("person")}" else "Opening ${input.text("person")}")
-                People.show(phone, input.text("person"), dial)
+                val ringing = People.show(phone, input.text("person"), dial, input.optional("number"))
+                if (dial) calling = input.text("person") + if (ringing.isEmpty()) "" else " ($ringing)"
                 return if (dial) "The dialler should have their number in it. Nobody has been called yet: press call for that." else "Done."
             }
             "page_link" -> {
@@ -516,7 +522,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 sure = done.sure
                 if (what == "timer" || what == "alarm") {
                     // Some clocks set it at once, and others open to have it confirmed.
-                    phone.settle(1500, 350)
+                    phone.settle(2500, 800)
                     if (phone.currentPackage() != before) sure = false
                 }
                 return done.note
@@ -552,9 +558,15 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 show("Scrolling")
                 phone.scroll(if (input.has("element")) phone.element(input.number("element")) else null, input.text("direction"))
             }
-            "press" -> phone.press(input.text("button"))
+            "press" -> {
+                phone.press(input.text("button"))
+                if (input.text("button") == "screenshot") return "Android was asked for one. It shows a small copy if it worked; apps can forbid it."
+            }
             "wait" -> Thread.sleep(input.number("seconds").coerceIn(1, 15) * 1000L)
-            "reply_message" -> return replyMessage(input.text("person"), input.text("text")).also { sure = true }
+            "reply_message" -> return replyMessage(input.text("person"), input.text("text")).also {
+                // The app doesn't say whether it went, so neither do we.
+                if (input.has("finish")) relay = "I gave your reply to ${MessageListener.latestFrom(input.text("person")).app} to send."
+            }
             "read_messages" -> return readMessages(if (input.has("person")) input.text("person").trim().ifEmpty { null } else null)
             "sum_up" -> return sumUp(input)
             "create_routine" -> return createRoutine(input)
@@ -845,17 +857,25 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     /** Asks the user first if the press looks like it commits to something. Returns what to press. */
     private fun approve(target: PhoneService.Element?, commits: Boolean, seenAs: String = ""): PhoneService.Element? {
         // With no name to go by there is only what the model saw in the picture, and the question says so.
-        val label = target?.label.orEmpty().ifEmpty { seenAs.take(40) }
+        val listed = target?.label.orEmpty()
+        val what = seenAs.take(40).trim()
+        // What was found there may be no more than the page it is on.
+        val doubtful = what.isNotEmpty() && !Targets.clean(listed).contains(Targets.clean(what)) && !Targets.clean(what).contains(Targets.clean(listed).ifEmpty { "\n" })
+        val label = listed.ifEmpty { what }
         if (commits) final += Targets.clean(label)
         if (!store.askFirst) return target
-        if (!commits && !Safety.isRisky(label, target?.node?.viewIdResourceName) && target?.let(phone::mightSend) != true) return target
         val typed = phone.typedText()
+        val needed = commits || calling != null || Safety.isRisky(label, target?.node?.viewIdResourceName) || Safety.isRisky(what, null) || target?.let(phone::mightSend) == true ||
+            (doubtful && typed.isNotEmpty()) // It could be an arrow that sends, for all that can be told.
+        if (!needed) return target
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
         val asked = SystemClock.elapsedRealtime()
         val sendingTo = writingTo?.takeIf { typed.isNotEmpty() && Regex("\\bsend\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) }
-        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (target?.label.isNullOrEmpty() && seenAs.isNotEmpty()) "OK to press what looks like “$name”?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
+        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (calling != null && Regex("\\b(call|dial|sim)\\b", RegexOption.IGNORE_CASE).containsMatchIn("$label $what")) "Call $calling?"
+            else if (doubtful) "OK to press what looks like “$what”?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
         writingTo = null
+        calling = null // One answer is enough, for the speaker button too.
         if (!yes) {
             refusedByUser = true
             if (said.isNotEmpty()) refusedByUser = false
@@ -887,7 +907,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
         /** Tools that know whether they worked, so a command can end with them. */
-        private val FINISHING = setOf("control", "open_settings", "open_app", "reply_message")
+        private val FINISHING = setOf("control", "open_settings", "open_app")
 
         /** Tools that don't touch the screen, so there is nothing new to look at. */
         private val QUIET = setOf("control", "alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
@@ -991,7 +1011,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()), "turn" to string("To also set the page's own switch, such as dark theme or Wi-Fi", "on", "off"), "finish" to finish), listOf("page")),
             tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named"), "finish" to finish), listOf("what", "value")),
             tool("write_message", "Open a contact's chat with a message already typed in it. Sends nothing: you then press send.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "app" to string("Which app. texts is for SMS and RCS", "texts", "whatsapp"), "text" to string("The message, exactly as it should be sent"))),
-            tool("open_contact", "Open a contact's card, for their number or other details, or the dialler with their number in it. Calls nobody.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "dial" to mapOf("type" to "boolean", "description" to "True to get ready to call them")), listOf("person")),
+            tool("open_contact", "Open a contact's card, for their number or other details, or the dialler with their number in it. Calls nobody.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "dial" to mapOf("type" to "boolean", "description" to "True to get ready to call them"), "number" to string("Only if the user said which of their numbers to call, such as home or mobile")), listOf("person")),
             tool("page_link", "Get the full web address of the page open in the browser. The address bar in the screen text often leaves part of it out.", emptyMap()),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),
             tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits)),

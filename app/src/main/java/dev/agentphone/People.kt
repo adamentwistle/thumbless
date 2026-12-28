@@ -68,7 +68,7 @@ object People {
         return found
     }
 
-    class Number(val contact: Long, val digits: String, val mobile: Boolean, val preferred: Boolean)
+    class Number(val contact: Long, val digits: String, val mobile: Boolean, val preferred: Boolean, val kind: String = "")
 
     /**
      * Opens a chat with exactly this contact, with the words already in the box. It sends nothing. The number
@@ -90,10 +90,11 @@ object People {
         }
     }
 
-    /** Opens a contact's card, or the dialler with their number in it. It calls nobody. */
-    fun show(context: Context, name: String, dial: Boolean) {
+    /** Opens a contact's card, or the dialler with their number in it. It calls nobody. Returns which number that is, such as home. */
+    fun show(context: Context, name: String, dial: Boolean, kind: String = ""): String {
+        var ringing = ""
         if (!allowed(context)) throw ToolError("Thumbless can't see the contacts. Open the app and find them there.")
-        val intent = if (dial) Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", one(numbers(context, name), name).digits, null)) else {
+        val intent = if (dial) Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", toCall(numbers(context, name), name, kind).also { ringing = it.kind.lowercase() }.digits, null)) else {
             val found = mutableListOf<Uri>()
             context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.LOOKUP_KEY, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { rows ->
                 while (rows.moveToNext()) if (rows.getString(2)?.trim().equals(name.trim(), ignoreCase = true)) found += ContactsContract.Contacts.getLookupUri(rows.getLong(0), rows.getString(1))
@@ -106,23 +107,35 @@ object People {
         } catch (e: ActivityNotFoundException) {
             throw ToolError("That can't be opened this way. Open the contacts and find them there.")
         }
+        return ringing
     }
 
     /** The number that is plainly meant. Two people, or two numbers and no telling which, is not for us to settle. */
     fun one(found: List<Number>, name: String): Number {
         if (found.isEmpty()) throw ToolError("There is no number for exactly “$name” there. Open the app and look for them.")
         if (found.distinctBy { it.contact }.size > 1) throw ToolError("Two contacts are called “$name”. Open the app and check which one is meant.")
-        // The same number is often saved twice, written differently, with only one of them marked.
-        val numbers = found.groupBy { it.digits.filter(Char::isDigit).takeLast(9) }.values.map { same ->
-            Number(same[0].contact, same.maxBy { it.digits.length }.digits, same.any { it.mobile }, same.any { it.preferred })
-        }
+        val numbers = distinct(found)
         return numbers.singleOrNull() ?: numbers.singleOrNull { it.preferred } ?: numbers.singleOrNull { it.mobile }
             ?: throw ToolError("“$name” has several numbers. Open the app and use the chat that is already there.")
     }
 
+    /** The number to call. With more than one, which it is gets settled by the user, since a call rings somewhere. */
+    fun toCall(found: List<Number>, name: String, kind: String): Number {
+        val numbers = distinct(found)
+        if (numbers.size <= 1 || found.distinctBy { it.contact }.size > 1) return one(found, name)
+        val kinds = numbers.map { it.kind.ifEmpty { "other" } }
+        return numbers.filterIndexed { i, _ -> kind.isNotBlank() && kinds[i].equals(kind.trim(), ignoreCase = true) }.singleOrNull()
+            ?: throw ToolError("“$name” has several numbers: ${kinds.joinToString()}. If the user said which, give it as number. Otherwise ask them.")
+    }
+
+    /** The same number is often saved twice, written differently, with only one of them marked. */
+    private fun distinct(found: List<Number>) = found.groupBy { it.digits.filter(Char::isDigit).takeLast(9) }.values.map { same ->
+            Number(same[0].contact, same.maxBy { it.digits.length }.digits, same.any { it.mobile }, same.any { it.preferred }, same.firstOrNull { it.kind.isNotEmpty() }?.kind.orEmpty())
+        }
+
     private fun numbers(context: Context, name: String): List<Number> = rows(
-        context, Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.IS_SUPER_PRIMARY, Phone.DISPLAY_NAME_PRIMARY), null, name,
-    ) { Number(it.getLong(0), it.getString(1).orEmpty(), it.getInt(2) == Phone.TYPE_MOBILE, it.getInt(3) != 0) }
+        context, Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.IS_SUPER_PRIMARY, Phone.DISPLAY_NAME_PRIMARY, Phone.LABEL), null, name,
+    ) { Number(it.getLong(0), it.getString(1).orEmpty(), it.getInt(2) == Phone.TYPE_MOBILE, it.getInt(3) != 0, Phone.getTypeLabel(context.resources, it.getInt(2), it.getString(5)).toString()) }
 
     /** WhatsApp marks the contacts that use it, with their number as it knows it. */
     private fun onWhatsApp(context: Context, name: String): List<Number> = rows(
