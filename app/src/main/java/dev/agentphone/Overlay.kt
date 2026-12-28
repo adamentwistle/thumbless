@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -64,11 +65,15 @@ class Overlay(private val service: PhoneService) {
         main.post { speaker.quiet() }
     }
 
-    fun result(text: String, summary: String = "", replies: Boolean = false) {
+    /**
+     * [undo] is a command that puts things back, [again] the one to try once more. A [brief] answer says all there is to say, so its
+     * card goes away by itself.
+     */
+    fun result(text: String, summary: String = "", replies: Boolean = false, undo: String? = null, again: String? = null, brief: Boolean = false) {
         main.post {
             hideRim()
             // The home screen shows the same answer itself.
-            if (summary.isNotEmpty() && MainActivity.visible) hide() else showResult(text, summary, replies)
+            if (summary.isNotEmpty() && MainActivity.visible) hide() else showResult(text, summary, replies, undo, again, brief)
         }
         val handsFree = service.agent.handsFree && summary.isNotEmpty()
         val mine = ++turn
@@ -251,7 +256,7 @@ class Overlay(private val service: PhoneService) {
         status = label
     }
 
-    private fun showResult(text: String, summary: String, replies: Boolean) {
+    private fun showResult(text: String, summary: String, replies: Boolean, undo: String?, again: String?, brief: Boolean) {
         val body = Look.column(service) {
             background = surface(28)
             setPadding(dp(20), dp(20), dp(12), dp(12))
@@ -272,6 +277,8 @@ class Overlay(private val service: PhoneService) {
                     addView(
                         guarded(
                             if (replies) Look.pill(service, "See replies", solid = true) { hide(); openHome(Intent.ACTION_MAIN) }
+                            else if (again != null) Look.pill(service, "Try again", solid = true) { service.agent.start(again) }
+                            else if (undo != null) Look.pill(service, "Undo", solid = true) { service.agent.start(undo) }.apply { contentDescription = "Undo: $undo" }
                             else Look.pill(service, "Reply", solid = true) { hide(); openHome() },
                         ),
                         LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(8) },
@@ -283,6 +290,13 @@ class Overlay(private val service: PhoneService) {
         flickAway(body)
         show(body, 440)
         showingResult = true
+        if (brief) {
+            // Longer for anyone who has asked Android for more time to read or to reach a button.
+            val time = service.getSystemService(AccessibilityManager::class.java)
+                .getRecommendedTimeoutMillis(BRIEF, AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
+            val mine = card
+            main.postDelayed({ if (card === mine) dismissResult() }, time.toLong())
+        }
         body.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
 
@@ -398,5 +412,10 @@ class Overlay(private val service: PhoneService) {
     private fun hideRim() {
         rim?.let { windows.removeView(it) }
         rim = null
+    }
+
+    private companion object {
+        /** How long a card that needs nothing from the user stays, in milliseconds. */
+        const val BRIEF = 6000
     }
 }

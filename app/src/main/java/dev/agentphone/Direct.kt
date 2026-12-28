@@ -101,14 +101,18 @@ object Direct {
         return labels.indices.filter { named(page, labels[it]) }.singleOrNull() ?: labels.indices.singleOrNull()?.takeIf { labels[0].isBlank() }
     }
 
+    /** How full the battery is, and whether it is charging. */
+    fun battery(context: Context): Pair<Int, Boolean> =
+        context.getSystemService(BatteryManager::class.java).let { it.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) to it.isCharging }
+
     /** How the phone is set just now, so a question about it needs no looking around. */
     fun state(context: Context): String {
         fun on(page: String) = if (isOn(context, page) == true) "on" else "off"
-        val battery = context.getSystemService(BatteryManager::class.java)
+        val (charge, charging) = battery(context)
         val audio = context.getSystemService(AudioManager::class.java)
         val alarm = context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime
         return listOfNotNull(
-            "battery ${battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%${if (battery.isCharging) ", charging" else ""}",
+            "battery $charge%${if (charging) ", charging" else ""}",
             "airplane mode ${on("airplane_mode")}",
             "Wi-Fi " + when (isOn(context, "wifi")) { true -> "connected"; false -> "off"; null -> "not connected" },
             "Bluetooth ${on("bluetooth")}",

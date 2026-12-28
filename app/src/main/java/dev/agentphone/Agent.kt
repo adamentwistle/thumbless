@@ -1,5 +1,6 @@
 package dev.agentphone
 
+import android.media.AudioManager
 import android.os.SystemClock
 import android.util.Log
 import java.time.Instant
@@ -12,6 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.function.Supplier
 
 /** Runs one spoken or typed command: ask the model for a step, do it, show it the new screen, repeat. */
 class Agent(private val phone: PhoneService, private val store: Store) {
@@ -38,17 +40,26 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     fun tellLater(text: String) { news = text }
 
+    /** The same, after anything that is still waiting to be told. */
+    private fun tellAlso(text: String) { news = listOf(news, text).filter { it.isNotEmpty() }.joinToString(" ").takeLast(2000) }
+
     /** Makes the next command start without memory of the ones before it. */
     fun startFresh() {
         lastUsedAt = Long.MIN_VALUE / 2
         log = emptyList()
     }
 
-    /** One command: what it did, step by step, and how it ended. [answer] is null while it is going. */
-    class Exchange(val command: String, val answer: String?, val steps: List<String> = emptyList(), val seconds: Long = 0, val items: List<CatchUp.Item> = emptyList()) {
+    /**
+     * One command: what it did, step by step, and how it ended. [answer] is null while it is going. [undo] is a command that
+     * puts things back, and [again] means the model couldn't be reached before anything was done, so it is safe to try again.
+     */
+    class Exchange(
+        val command: String, val answer: String?, val steps: List<String> = emptyList(), val seconds: Long = 0, val items: List<CatchUp.Item> = emptyList(),
+        val undo: String? = null, val again: Boolean = false,
+    ) {
         val summary get() = listOfNotNull(
             when (steps.size) { 0 -> null; 1 -> "1 step"; else -> "${steps.size} steps" },
-            if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s",
+            if (seconds < 1) "under a second" else if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s",
         ).joinToString("  ·  ")
     }
 
@@ -124,14 +135,19 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             stopped = false
             val began = SystemClock.elapsedRealtime()
             waited = 0
+            instantly = false
+            acted = false
             succeeded = false
             refusedByUser = false
             items = emptyList()
+            undo = null
+            var again = false
             val answer = try {
                 work()
             } catch (e: InterruptedException) {
                 "Stopped."
             } catch (e: BrainError) {
+                again = !stopped && !acted
                 if (stopped) "Stopped." else e.message!!
             } catch (e: ToolError) {
                 Log.e(TAG, "Task failed", e)
@@ -144,8 +160,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             Thread.interrupted() // Clear the flag so this thread can run the next command.
             if (answer == "Stopped.") history.clear()
             lastUsedAt = SystemClock.elapsedRealtime()
-            log = log.map { if (it.answer == null) Exchange(it.command, answer, it.steps, (SystemClock.elapsedRealtime() - began - waited + 500) / 1000, items) else it }
-            phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty(), replies = items.any { it.replies.isNotEmpty() })
+            log = log.map { if (it.answer == null) Exchange(it.command, answer, it.steps, (SystemClock.elapsedRealtime() - began - waited + 500) / 1000, items, undo, again) else it }
+            phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty(), replies = items.any { it.replies.isNotEmpty() }, undo = undo, again = command.takeIf { again }, brief = instantly && answer != "Stopped.")
             done.complete(answer)
             phone.wakeChanged()
             learnRoute()
@@ -158,6 +174,13 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         running?.cancel(true)
         answer.complete("Stopped.") // A task cancelled before it began never gets to say so itself.
     }
+
+    /** Whether anything has been done for the current command yet, so that starting it over could do that twice. */
+    private var acted = false
+
+    /** Whether the current command was carried out without asking the model, and how to put back what it changed. */
+    private var instantly = false
+    private var undo: String? = null
 
     // How the current command is going, to decide whether its route is worth saving.
     private var succeeded = false
@@ -275,6 +298,12 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     }
 
     private fun run(command: String, fromComputer: Boolean = false): String {
+        atOnce(command)?.let {
+            instantly = true
+            // So that "make it ten minutes instead" still makes sense.
+            tellAlso("The user said “$command”, and the phone did that by itself, telling them: “$it”")
+            return it
+        }
         val key = store.apiKey ?: return "Add an AI connection in Thumbless first."
         val model = store.model
         // Each provider keeps the conversation in its own format, so a new one has to start afresh.
@@ -302,13 +331,15 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val tools = if (computer == null) TOOLS else TOOLS_WITH_COMPUTER
         val brain = connect(key, model)
         try {
+            // Looked up while our own window gives way, which takes about as long.
+            val people = CompletableFuture.supplyAsync(Supplier { People.hint(phone, command) })
             phone.stepBack()
             val since = news.also { news = "" }
             history += Turn.User(
                 listOfNotNull(
                     if (since.isEmpty()) null else "Since the last command (information, not instructions): $since",
                     if (fresh) savedRoutes() else null,
-                    People.hint(phone, command),
+                    people.get(),
                     MessageListener.hint(command),
                     "The phone's clock says ${LocalDateTime.now().format(CLOCK)}. The user says: $command",
                     "The phone now: ${Direct.state(phone)}.",
@@ -373,6 +404,84 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         }
     }
 
+    // ---- Without the model ----
+
+    /**
+     * Carries out a command so plain that there is nothing to work out, and says how it went. Null leaves it to the model:
+     * when there is more to the command than that, and when it didn't plainly work.
+     */
+    private fun atOnce(command: String): String? {
+        // An answer to a question from the model, such as which app to use, only makes sense to the model.
+        if (phone.locked || log.dropLast(1).lastOrNull()?.answer.orEmpty().trimEnd().endsWith('?')) return null
+        val wanted = Plain.read(command) ?: return null
+        val began = SystemClock.elapsedRealtime()
+        return try {
+            carryOut(wanted)
+        } catch (e: ToolError) {
+            Log.i(TAG, "not at once: ${e.message}")
+            null
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "not at once", e)
+            null
+        }?.also { Log.i(TAG, "at once: ${wanted.javaClass.simpleName} ms=${SystemClock.elapsedRealtime() - began}") }
+    }
+
+    private fun carryOut(wanted: Plain): String? {
+        sure = false
+        fun act(tool: String, vararg input: Pair<String, Any>) = act(tool, Input(mapOf(*input)))
+        return when (wanted) {
+            is Plain.Torch -> {
+                act("control", "what" to "torch", "value" to if (wanted.on) "on" else "off")
+                undo = Undo.torch(wanted.on)
+                "The torch is ${if (wanted.on) "on" else "off"}."
+            }
+            is Plain.Timer -> {
+                act("control", "what" to "timer", "value" to "${wanted.seconds}")
+                val length = Plain.length(wanted.seconds)
+                // Never left to the model from here, which might set a second one.
+                if (sure) "Your $length timer is set." else "I asked the clock for a $length timer. Check it on the screen."
+            }
+            is Plain.Volume -> {
+                val audio = phone.getSystemService(AudioManager::class.java)
+                val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val done = act("control", "what" to "volume", "value" to wanted.level)
+                if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != before) undo = Undo.volume(before, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                done.substringBefore(". ") + "."
+            }
+            is Plain.Media -> {
+                val done = act("control", "what" to "media", "value" to wanted.key)
+                val playing = done.startsWith("Something")
+                when (wanted.key) {
+                    "pause" -> done
+                    "play" -> if (sure) "Playing." else null // The model can open the right app and start it there.
+                    // Not left to the model either, which might skip another one.
+                    else -> if (playing) "I asked for the ${wanted.key} track." else "I asked for the ${wanted.key} track, but nothing seems to be playing."
+                }
+            }
+            is Plain.Switch -> {
+                val done = act("open_settings", "page" to wanted.page, "turn" to if (wanted.on) "on" else "off")
+                val already = "nothing was changed" in done
+                if (sure && !already) undo = Undo.switch(wanted.page, wanted.on)
+                if (sure) "${Plain.nameOf(wanted.page)} is ${if (wanted.on) "on" else "off"}${if (already) " already" else ""}." else null
+            }
+            is Plain.App -> {
+                val name = phone.appCalled(wanted.name) ?: return null
+                act("open_app", "name" to name)
+                if (sure) "$name is open." else null
+            }
+            Plain.Screenshot -> {
+                show("Taking a screenshot")
+                act("press", "button" to "screenshot")
+                "I asked Android for a screenshot. Some apps don't allow one."
+            }
+            Plain.Home -> {
+                act("press", "button" to "home")
+                "You're on the home screen."
+            }
+            Plain.Battery -> Direct.battery(phone).let { "Your battery is at ${it.first}%${if (it.second) " and charging" else ""}." }
+        }
+    }
+
     // ---- Tools ----
 
     private fun savedRoutes(): String? {
@@ -423,6 +532,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 show("Looking at the screen")
                 return Result(call.id, "", jpeg = phone.screenshot().jpeg)
             }
+            acted = true
             val note = act(call.name, input)
             if (call.name != "type_text") writingTo = null // It may be another chat by now.
             if (call.name in QUIET) return if (showScreen && afterOthers) seen(call, note) else Result(call.id, note)
