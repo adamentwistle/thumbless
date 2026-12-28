@@ -182,6 +182,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private var writingTo: String? = null
     private var writingIn: String? = null
 
+    /** The words the user just agreed to send there. */
+    private var sending = ""
+
     /** Who the dialler was just opened for. Until something else is opened, any press there could ring them. */
     private var calling: String? = null
 
@@ -193,6 +196,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     /** Whether that holds for everything before the last action of this turn as well. */
     private var certain = true
+
+    /** Whether it holds for the last action that matters. */
+    private var endSure = false
 
     /** What to say if switching something off also cut the connection to the model. */
     private var cutOff: String? = null
@@ -341,9 +347,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                         val results = executeAll(reply.calls)
                         history += Turn.Results(results)
                         // The words were given in advance, for just this case, so nobody waits for the model to say them.
-                        val last = reply.calls.last()
-                        val finish = relay ?: (last.input["finish"] as? String).orEmpty().trim().takeIf { sure && last.name in FINISHING }.orEmpty()
-                        if (finish.isNotEmpty() && results.none { it.failed } && certain) {
+                        val end = lastThatMatters(reply.calls)
+                        val last = reply.calls[end]
+                        val finish = relay ?: (last.input["finish"] as? String).orEmpty().trim().takeIf { endSure && last.name in FINISHING }.orEmpty()
+                        if (finish.isNotEmpty() && results.take(end + 1).none { it.failed } && certain) {
                             succeeded = true
                             Log.i(TAG, "finished ahead model=$model ms=${SystemClock.elapsedRealtime() - began} actions=$actions")
                             return finish
@@ -372,10 +379,15 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         return "Your saved routes, from commands that worked before:\n" + routes.joinToString("\n") { it.toJson().toString() }
     }
 
+    /** Watching for an answer is a kindness on top, so whether that works says nothing about the command. */
+    private fun lastThatMatters(calls: List<Call>) = calls.indexOfLast { it.name != "alert_on_reply" }.coerceAtLeast(0)
+
     /** In order, stopping at the first failure. Only the last one reports the screen. */
     private fun executeAll(calls: List<Call>): List<Result> {
         var failed = false
         certain = true
+        endSure = false
+        val end = lastThatMatters(calls)
         return calls.mapIndexed { index, call ->
             if (failed) {
                 Result(call.id, "Not executed: an earlier action in this turn failed.", failed = true)
@@ -384,7 +396,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 execute(call, showScreen = index == calls.lastIndex, afterOthers = index > 0).also {
                     failed = it.failed
                     // The words given for the end cover everything before it, so all of it has to have worked for certain.
-                    if (index < calls.lastIndex && !sure) certain = false
+                    if (index < end && !sure) certain = false
+                    if (index == end) endSure = sure
                 }
             }
         }
@@ -394,6 +407,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         Log.i(TAG, "step ${call.name}")
         sure = false
         relay = null
+        sending = ""
         val opened = writingTo
         writingTo = null // Until this is known to have left that chat in front.
         if (call.name !in setOf("tap", "tap_at", "look", "wait", "long_press")) calling = null
@@ -419,7 +433,11 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             }
             when {
                 call.name == "open_app" -> {} // It has waited already.
-                input.flag("commits") -> phone.settleSent()
+                input.flag("commits") -> {
+                    phone.settleSent()
+                    // Only for a chat that was opened by the person's own number, with these words in it.
+                    if (call.name == "tap" && sending.isNotEmpty()) sure = phone.landed(sending)
+                }
                 else -> phone.settle()
             }
             return if (showScreen) seen(call, note) else Result(call.id, note)
@@ -874,6 +892,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (calling != null && Regex("\\b(call|dial|sim)\\b", RegexOption.IGNORE_CASE).containsMatchIn("$label $what")) "Call $calling?"
             else if (doubtful) "OK to press what looks like “$what”?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
+        sending = if (sendingTo != null) typed else ""
         writingTo = null
         calling = null // One answer is enough, for the speaker button too.
         if (!yes) {
@@ -907,7 +926,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val CLOCK = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm")
 
         /** Tools that know whether they worked, so a command can end with them. */
-        private val FINISHING = setOf("control", "open_settings", "open_app")
+        private val FINISHING = setOf("control", "open_settings", "open_app", "tap")
 
         /** Tools that don't touch the screen, so there is nothing new to look at. */
         private val QUIET = setOf("control", "alert_on_reply", "remember", "save_route", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
@@ -1014,7 +1033,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("open_contact", "Open a contact's card, for their number or other details, or the dialler with their number in it. Calls nobody.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "dial" to mapOf("type" to "boolean", "description" to "True to get ready to call them"), "number" to string("Only if the user said which of their numbers to call, such as home or mobile")), listOf("person")),
             tool("page_link", "Get the full web address of the page open in the browser. The address bar in the screen text often leaves part of it out.", emptyMap()),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),
-            tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits)),
+            tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits, "finish" to string("Only when this sends the last message the command needs, after write_message: what to tell the user once it has gone, such as: I texted Sam that you're running late. It is only used if the message is then in the chat")), listOf("element")),
             tool("long_press", "Press and hold an element.", mapOf("element" to element, "commits" to commits)),
             tool("tap_at", "Tap a point on the most recent picture from look. Only for things with no element number.", mapOf("x" to integer("Pixels from the left of the picture"), "y" to integer("Pixels from the top of the picture"), "what" to string("What is there, by the name on it, such as Delete"), "commits" to commits), listOf("x", "y", "what")),
             tool("type_text", "Replace the contents of a text field. Does not send or submit.", mapOf("element" to element, "text" to string("The full new contents"))),

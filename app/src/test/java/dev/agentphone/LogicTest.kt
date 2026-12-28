@@ -21,6 +21,17 @@ class LogicTest {
         assertFalse(Safety.isRisky("Amy | Can you send me the address when you get a minute please?", null))
     }
 
+    @Test fun knowsWhetherAMessageLanded() {
+        val said = "I'm running late"
+        assertTrue(Sent.landed(said, "", listOf("Sam Lee", "$said (You said  $said 11:32 PM .)")))
+        assertFalse("still in the box", Sent.landed(said, said, listOf(said)))
+        assertFalse("nowhere", Sent.landed(said, "", listOf("Sam Lee")))
+        assertFalse("on its way", Sent.landed(said, "", listOf("$said (Sending outgoing message)")))
+        assertFalse("went wrong", Sent.landed(said, "", listOf(said, "Not sent. Tap to retry")))
+        assertFalse("too short to tell", Sent.landed("ok", "", listOf("ok")))
+        assertTrue("its own words don't count against it", Sent.landed("The payment failed again", "", listOf("The payment failed again")))
+    }
+
     @Test fun turningSomethingDownIsSafe() {
         assertFalse(Safety.isRisky("Don’t allow", null))
         assertFalse(Safety.isRisky("Deny", null))

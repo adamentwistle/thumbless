@@ -149,6 +149,18 @@ class PhoneService : AccessibilityService() {
         }
     }
 
+    /** Whether a message that was just sent is now in the chat and no longer in the box, with nothing there about it going wrong. */
+    fun landed(text: String): Boolean {
+        val numbered = elements
+        return try {
+            describeScreen()
+            val fields = typedText()
+            Sent.landed(text, fields, elements.values.filterNot { it.node.isEditable }.map { it.label })
+        } finally {
+            elements = numbered
+        }
+    }
+
     /** Waits for [text] to show up in a field of [pkg], for an app that opens with it already typed. False if it never does. */
     fun settleTyped(text: String, pkg: String?): Boolean {
         settle()
@@ -714,6 +726,18 @@ class PhoneService : AccessibilityService() {
         /** Set while the user has the accessibility service switched on. */
         @Volatile var instance: PhoneService? = null
             private set
+    }
+}
+
+object Sent {
+    private val trouble = Regex("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|tap to (retry|resend)|try again|waiting for)\\b", RegexOption.IGNORE_CASE)
+
+    fun landed(text: String, inFields: String, labels: List<String>): Boolean {
+        val words = text.trim()
+        // A short “ok” is on many screens already, so its being there says nothing.
+        if (words.length < 8 || words in inFields) return false
+        val shown = labels.filter { words in it }
+        return shown.isNotEmpty() && labels.none { label -> trouble.containsMatchIn(label.replace(words, "")) }
     }
 }
 
