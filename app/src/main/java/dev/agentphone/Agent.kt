@@ -409,7 +409,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             if (call.name != "run_steps") actions++
             if (call.name == "write_message") {
                 if (!phone.settleTyped(input.text("text"), writingIn)) return seen(call, "Their chat was asked for, but the text isn't in its box. Check what is on screen.", failed = true)
-                writingTo = input.text("person")
+                writingTo = input.text("person") + if (input.text("app") == "whatsapp") " on WhatsApp" else " as a text"
                 return if (showScreen) seen(call, note) else Result(call.id, note)
             }
             when {

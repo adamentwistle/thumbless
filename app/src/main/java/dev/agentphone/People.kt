@@ -30,10 +30,17 @@ object People {
             return null
         }
         val matches = matches(command, names).ifEmpty { return null }
+        val named = matches.values.flatten().toSet()
+        val whatsApp = try {
+            names(context, "vnd.android.cursor.item/vnd.com.whatsapp.profile").map { it.trim() }.filter { it in named }.distinct()
+        } catch (e: RuntimeException) {
+            emptyList()
+        }
         return "People in the user's contacts whose names fit words in the command: " +
             matches.entries.joinToString("; ") { (word, people) -> "\"$word\" fits ${people.joinToString(", ")}" } +
             ". If the command means a person and more than one fits, ask which one before opening or sending anything. " +
-            "Ignore this for words that are not meant as a name."
+            "Ignore this for words that are not meant as a name." +
+            if (whatsApp.isEmpty()) "" else " On WhatsApp: ${whatsApp.joinToString()}. If the user didn't say which app to use and these notes don't settle it, WhatsApp is the likelier one for them."
     }
 
     /** Whether a contact has exactly this name. */
@@ -41,6 +48,15 @@ object People {
         names(context).any { it.trim().equals(name, ignoreCase = true) }
     } catch (e: RuntimeException) {
         false
+    }
+
+    /** The names of everyone with an entry of this [kind], such as those WhatsApp adds. */
+    private fun names(context: Context, kind: String): List<String> {
+        val found = mutableListOf<String>()
+        context.contentResolver.query(ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.DISPLAY_NAME_PRIMARY), "${ContactsContract.Data.MIMETYPE} = ?", arrayOf(kind), null)?.use { rows ->
+            while (rows.moveToNext()) rows.getString(0)?.let { found += it }
+        }
+        return found
     }
 
     private fun names(context: Context): List<String> {
