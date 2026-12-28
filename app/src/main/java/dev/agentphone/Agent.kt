@@ -458,7 +458,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     private fun act(tool: String, input: Input): String {
         if (phone.locked) throw ToolError("The phone is locked. Ask the user to unlock it.")
-        val leavingApp = tool in setOf("open_app", "open_settings", "control", "write_message", "page_link", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
+        val leavingApp = tool in setOf("open_app", "open_settings", "control", "write_message", "page_link", "open_contact", "open_url", "press", "wait", "remember", "alert_on_reply", "save_route", "run_steps", "reply_message", "read_messages", "sum_up", "create_routine", "list_routines", "set_routine", "use_computer")
         if (!leavingApp && phone.currentPackage() == phone.packageName) {
             throw ToolError("You can't operate the agent's own app. Open another app.")
         }
@@ -493,6 +493,12 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 phone.settle()
                 return phone.turn(page, on)?.also { sure = true } ?: "The page is open, but its switch wasn't found or didn't change. Android hides some switches from this list: if it isn't below, use look and tap_at."
             }
+            "open_contact" -> {
+                val dial = input.flag("dial")
+                show(if (dial) "Dialling ${input.text("person")}" else "Opening ${input.text("person")}")
+                People.show(phone, input.text("person"), dial)
+                return if (dial) "The dialler should have their number in it. Nobody has been called yet: press call for that." else "Done."
+            }
             "page_link" -> {
                 show("Getting the link")
                 return "The page's link is ${phone.pageLink()}"
@@ -525,7 +531,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 phone.tap(target, long = tool == "long_press")
             }
             "tap_at" -> {
-                approve(phone.elementAt(input.number("x"), input.number("y")), input.flag("commits"))
+                approve(phone.elementAt(input.number("x"), input.number("y")), input.flag("commits"), input.optional("what"))
                 show("Tapping the screen")
                 phone.tapAt(input.number("x"), input.number("y"))
             }
@@ -837,8 +843,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         else "Not sent. The user didn't say yes, they said: “$said”. If that is a change, make it and press again, which asks them again. If it is unclear, stop and ask."
 
     /** Asks the user first if the press looks like it commits to something. Returns what to press. */
-    private fun approve(target: PhoneService.Element?, commits: Boolean): PhoneService.Element? {
-        val label = target?.label.orEmpty()
+    private fun approve(target: PhoneService.Element?, commits: Boolean, seenAs: String = ""): PhoneService.Element? {
+        // With no name to go by there is only what the model saw in the picture, and the question says so.
+        val label = target?.label.orEmpty().ifEmpty { seenAs.take(40) }
         if (commits) final += Targets.clean(label)
         if (!store.askFirst) return target
         if (!commits && !Safety.isRisky(label, target?.node?.viewIdResourceName) && target?.let(phone::mightSend) != true) return target
@@ -846,7 +853,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
         val asked = SystemClock.elapsedRealtime()
         val sendingTo = writingTo?.takeIf { typed.isNotEmpty() && Regex("\\bsend\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) }
-        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
+        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (target?.label.isNullOrEmpty() && seenAs.isNotEmpty()) "OK to press what looks like “$name”?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
         writingTo = null
         if (!yes) {
@@ -893,7 +900,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         private val SYSTEM = """
             You operate the user's Android phone for them. They gave a command by voice or text; carry it out using the tools, then finish with one or two short sentences, which are read aloud.
 
-            For timers, alarms, the torch, volume and playback use control, and for anything in the phone's settings begin with open_settings, even when a saved route does the same: both are far quicker than finding the way through apps.
+            For timers, alarms, the torch, volume and playback use control, and for anything in the phone's settings begin with open_settings, even when a saved route does the same: both are far quicker than finding the way through apps. The same goes for open_contact, to call someone or look a contact up.
 
             After every action you get the new screen as text, once it has stopped changing. Each element has a number, which is only valid for the latest screen. If the text does not show what you need, use look for a picture.
 
@@ -984,16 +991,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             tool("open_settings", "Open a page of the phone's settings straight away.", mapOf("page" to string("Which page", *Direct.PAGES.keys.toTypedArray()), "turn" to string("To also set the page's own switch, such as dark theme or Wi-Fi", "on", "off"), "finish" to finish), listOf("page")),
             tool("control", "Do something at once, without opening any app. It says how it went, so there is no need to check.", mapOf("what" to string("What to control", *Direct.KINDS.toTypedArray()), "value" to string("timer: seconds, e.g. 300. alarm: 24-hour time, e.g. 07:30, for the next time it comes round. torch: on or off. volume, for media only: 0 to 100, up, down or mute. media: play, pause, next or previous"), "label" to string("Only for a timer or alarm the user named"), "finish" to finish), listOf("what", "value")),
             tool("write_message", "Open a contact's chat with a message already typed in it. Sends nothing: you then press send.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "app" to string("Which app. texts is for SMS and RCS", "texts", "whatsapp"), "text" to string("The message, exactly as it should be sent"))),
+            tool("open_contact", "Open a contact's card, for their number or other details, or the dialler with their number in it. Calls nobody.", mapOf("person" to string("The contact's full name, exactly as in the contacts"), "dial" to mapOf("type" to "boolean", "description" to "True to get ready to call them")), listOf("person")),
             tool("page_link", "Get the full web address of the page open in the browser. The address bar in the screen text often leaves part of it out.", emptyMap()),
             tool("open_url", "Open a web address in the default browser.", mapOf("url" to string("Web address"))),
             tool("tap", "Tap an element.", mapOf("element" to element, "commits" to commits)),
             tool("long_press", "Press and hold an element.", mapOf("element" to element, "commits" to commits)),
-            tool("tap_at", "Tap a point on the most recent picture from look. Only for things with no element number.", mapOf("x" to integer("Pixels from the left of the picture"), "y" to integer("Pixels from the top of the picture"), "commits" to commits)),
+            tool("tap_at", "Tap a point on the most recent picture from look. Only for things with no element number.", mapOf("x" to integer("Pixels from the left of the picture"), "y" to integer("Pixels from the top of the picture"), "what" to string("What is there, by the name on it, such as Delete"), "commits" to commits), listOf("x", "y", "what")),
             tool("type_text", "Replace the contents of a text field. Does not send or submit.", mapOf("element" to element, "text" to string("The full new contents"))),
             tool("paste", "Paste the clipboard into a text field.", mapOf("element" to element)),
             tool("press_enter", "Press the keyboard's enter, search or go key in a text field.", mapOf("element" to element, "commits" to commits)),
             tool("scroll", "Scroll to reveal more. Down shows what is further down.", mapOf("direction" to string("Which way to look", "up", "down", "left", "right"), "element" to integer("Scrollable element number; leave out for the main one")), listOf("direction")),
-            tool("press", "Press a phone button.", mapOf("button" to string("Which button", "back", "home", "recents", "notifications"))),
+            tool("press", "Press a phone button.", mapOf("button" to string("Which button", "back", "home", "recents", "notifications", "screenshot", "lock"))),
             tool("wait", "Wait for something to load, then see the screen again.", mapOf("seconds" to integer("1 to 15"))),
             tool("look", "Get a picture of the screen, for images or anything the text does not show.", emptyMap()),
             tool("reply_message", "Answer someone in a chat that recently sent a message, without opening the app. The phone asks the user first.", mapOf("person" to string("The chat's name, exactly as given"), "text" to string("The reply, exactly as it should be sent"), "finish" to finish), listOf("person", "text")),

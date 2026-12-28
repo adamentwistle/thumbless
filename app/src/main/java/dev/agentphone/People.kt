@@ -74,6 +74,24 @@ object People {
         }
     }
 
+    /** Opens a contact's card, or the dialler with their number in it. It calls nobody. */
+    fun show(context: Context, name: String, dial: Boolean) {
+        if (!allowed(context)) throw ToolError("Thumbless can't see the contacts. Open the app and find them there.")
+        val intent = if (dial) Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", one(numbers(context, name), name).digits, null)) else {
+            val found = mutableListOf<Uri>()
+            context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.LOOKUP_KEY, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { rows ->
+                while (rows.moveToNext()) if (rows.getString(2)?.trim().equals(name.trim(), ignoreCase = true)) found += ContactsContract.Contacts.getLookupUri(rows.getLong(0), rows.getString(1))
+            }
+            if (found.size != 1) throw ToolError(if (found.isEmpty()) "Nobody in the contacts is called exactly “$name”." else "Two contacts are called “$name”. Open the contacts and check which one is meant.")
+            Intent(Intent.ACTION_VIEW, found[0])
+        }
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        } catch (e: ActivityNotFoundException) {
+            throw ToolError("That can't be opened this way. Open the contacts and find them there.")
+        }
+    }
+
     /** The number that is plainly meant. Two people, or two numbers and no telling which, is not for us to settle. */
     fun one(found: List<Number>, name: String): Number {
         if (found.isEmpty()) throw ToolError("There is no number for exactly “$name” there. Open the app and look for them.")

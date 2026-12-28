@@ -220,12 +220,13 @@ asks for a picture when the text isn't enough. When a command works, the route i
 and messages, so next time it can run several steps in one go.
 
 What Android can do directly doesn't go through the screen at all: timers, alarms, the torch, media volume, playback, and
-opening a page of settings or a contact's chat with your message already typed. It still asks before pressing send. After
+screenshots, and opening a page of settings, a contact, the dialler, or a contact's chat with your message already typed. It
+still asks before pressing send or call. After
 turning a setting on or off, it checks that it changed before telling you it worked.
 
 > [!NOTE]
-> Android 17 hides a few things from apps like this one, such as the list of Wi-Fi networks. There it works from a picture,
-> which is slower.
+> Android 17 hides a few things from apps like this one, such as the list of Wi-Fi networks, and may ignore its taps on some
+> confirmations, such as deleting a contact. There it works from a picture, or leaves the last tap to you.
 
 <details>
 <summary><b>Which model should I use?</b></summary>

@@ -24,7 +24,7 @@ class ToolError(message: String) : Exception(message)
 
 /** The agent's eyes and hands: reads the screen, and taps, types and scrolls on it. */
 class PhoneService : AccessibilityService() {
-    class Element(val node: AccessibilityNodeInfo, val label: String, val pkg: String)
+    class Element(val node: AccessibilityNodeInfo, val label: String, val pkg: String, val window: Int = -1)
 
     lateinit var overlay: Overlay
         private set
@@ -226,7 +226,10 @@ class PhoneService : AccessibilityService() {
     }
 
     /** The app in front shows nothing that can be read, so only a picture says what is there. */
-    val blind get() = elements.isEmpty() && !locked && currentPackage() != packageName
+    val blind get() = (elements.isEmpty() || frontHidden) && !locked && currentPackage() != packageName
+
+    /** Android hides some windows from apps like this one, such as a box asking whether to delete a contact. */
+    private var frontHidden = false
 
     /**
      * The screen as text, one element per line. Numbers are never reused within a session, so a
@@ -246,8 +249,13 @@ class PhoneService : AccessibilityService() {
         val out = StringBuilder()
         pageSeen = false
         pageText = false
+        frontHidden = false
         for (window in appWindows()) {
-            val root = window.root ?: continue
+            val root = window.root
+            if (root == null) {
+                if (window.isActive) frontHidden = true
+                continue
+            }
             val pkg = root.packageName?.toString() ?: "unknown"
             if (window.type == AccessibilityWindowInfo.TYPE_SYSTEM && !window.isActive) continue
             out.append("== ${appLabel(pkg)} ($pkg)${if (window.isActive) ", in front" else ""}\n")
@@ -255,7 +263,9 @@ class PhoneService : AccessibilityService() {
                 out.append("(this is the agent's own app; open another app)\n")
                 continue
             }
-            walk(root, 0, pkg, found, out)
+            val before = found.size
+            walk(root, 0, pkg, found, out, window.id)
+            if (window.isActive && found.size == before) frontHidden = true
         }
         elements = found
         pageEmpty = pageSeen && !pageText
@@ -263,12 +273,12 @@ class PhoneService : AccessibilityService() {
         return out.toString()
     }
 
-    private fun walk(node: AccessibilityNodeInfo, depth: Int, pkg: String, found: MutableMap<Int, Element>, out: StringBuilder) {
+    private fun walk(node: AccessibilityNodeInfo, depth: Int, pkg: String, found: MutableMap<Int, Element>, out: StringBuilder, window: Int) {
         if (depth > 60 || found.size >= MAX_ELEMENTS) return
         // Some apps (Google Messages for one) report a typing box that is plainly on screen as
         // invisible. Look inside "invisible" parts, but only believe text fields found there.
         if (!node.isVisibleToUser && !(node.isEditable && onScreen(node))) {
-            for (i in 0 until node.childCount) node.getChild(i)?.let { if (hasField(it)) walk(it, depth + 1, pkg, found, out) }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { if (hasField(it)) walk(it, depth + 1, pkg, found, out, window) }
             return
         }
         val actionable = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable || node.isCheckable
@@ -280,7 +290,7 @@ class PhoneService : AccessibilityService() {
         val label = own.ifEmpty { merged }
         if (label.isNotEmpty() || node.isEditable || node.isScrollable || (actionable && node.viewIdResourceName != null)) {
             val id = nextId++
-            found[id] = Element(node, label, pkg)
+            found[id] = Element(node, label, pkg, window)
             out.append("[$id] ").append(kind(node))
             if (label.isNotEmpty()) out.append(" \"").append(label.take(300).replace('\n', ' ')).append('"')
             if (own.isEmpty() || node.isEditable) node.viewIdResourceName?.let { out.append(" id=").append(it.substringAfterLast('/')) }
@@ -295,7 +305,7 @@ class PhoneService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             if (merged.isNotEmpty() && !hasActionable(child)) continue
-            walk(child, depth + 1, pkg, found, out)
+            walk(child, depth + 1, pkg, found, out, window)
         }
         // Its own title comes first, while there is nothing on it yet.
         if (isPage && found.size > before) pageText = true
@@ -535,7 +545,9 @@ class PhoneService : AccessibilityService() {
         val px = (x * shotScale).toInt()
         val py = (y * shotScale).toInt()
         val bounds = Rect()
-        return elements.values.filter { it.node.getBoundsInScreen(bounds); bounds.contains(px, py) }
+        // What is behind a box isn't what a tap on the box would press, even when the box itself can't be read.
+        val top = appWindows().firstOrNull { it.getBoundsInScreen(bounds); bounds.contains(px, py) }?.id ?: return null
+        return elements.values.filter { it.window == top }.filter { it.node.getBoundsInScreen(bounds); bounds.contains(px, py) }
             .minByOrNull { it.node.getBoundsInScreen(bounds); bounds.width().toLong() * bounds.height() }
     }
 
@@ -661,9 +673,12 @@ class PhoneService : AccessibilityService() {
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
-            else -> throw ToolError("button must be back, home, recents or notifications")
+            "screenshot" -> GLOBAL_ACTION_TAKE_SCREENSHOT
+            "lock" -> GLOBAL_ACTION_LOCK_SCREEN
+            else -> throw ToolError("button must be back, home, recents, notifications, screenshot or lock")
         }
-        if (!performGlobalAction(action)) throw ToolError("The phone refused that button.")
+        val done = if (button == "screenshot") overlay.whileHidden { performGlobalAction(action).also { Thread.sleep(900) } } else performGlobalAction(action)
+        if (!done) throw ToolError("The phone refused that button.")
     }
 
     /** [fromStart] opens the app's first screen, where Android would otherwise resume wherever it was left. */
