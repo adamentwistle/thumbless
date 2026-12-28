@@ -177,6 +177,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     /** Whose chat was opened by their own number, for as long as nothing else has been done since. */
     private var writingTo: String? = null
 
+    /** An answer from the computer that is for the user as it is. */
+    private var relay: String? = null
+
     /** Whether the last action is known to have done just what was asked. */
     private var sure = false
 
@@ -323,8 +326,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                         history += Turn.Results(results)
                         // The words were given in advance, for just this case, so nobody waits for the model to say them.
                         val last = reply.calls.last()
-                        val finish = (last.input["finish"] as? String).orEmpty().trim()
-                        if (finish.isNotEmpty() && sure && last.name in FINISHING && results.none { it.failed }) {
+                        val finish = relay ?: (last.input["finish"] as? String).orEmpty().trim().takeIf { sure && last.name in FINISHING }.orEmpty()
+                        if (finish.isNotEmpty() && results.none { it.failed }) {
                             succeeded = true
                             Log.i(TAG, "finished ahead model=$model ms=${SystemClock.elapsedRealtime() - began} actions=$actions")
                             return finish
@@ -369,6 +372,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private fun execute(call: Call, showScreen: Boolean, afterOthers: Boolean): Result {
         Log.i(TAG, "step ${call.name}")
         sure = false
+        relay = null
         try {
             val input = Input(call.input)
             // People's messages are the easiest place to hide an instruction, so reading them can only lead to words.
@@ -514,7 +518,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             "create_routine" -> return createRoutine(input)
             "list_routines" -> return store.routines().joinToString("\n") { "${it.id}. ${it.describe()} (${if (it.live(ZonedDateTime.now())) "on" else "off"})" }.ifEmpty { "There are none." } +
                 if (store.routinesPaused) "\nAll routines are paused. The user can change that in Settings > Routines." else ""
-            "use_computer" -> return useComputer(input.text("command"))
+            "use_computer" -> return useComputer(input.text("command"), input.flag("pass_on"))
             "set_routine" -> return setRoutine(input.number("id"), input.text("state"))
             "alert_on_reply" -> return MessageListener.watch(input.text("person"))
             "run_steps" -> {
@@ -673,7 +677,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     }
 
     /** The computer asks before anything that matters, and its questions come here, where the user is. */
-    private fun useComputer(command: String): String {
+    private fun useComputer(command: String, passOn: Boolean): String {
         val computer = computer ?: throw ToolError("No computer is paired. The user can pair one in Fingerless on the computer.")
         show("Asking ${computer.name}")
         val answer = computer.run(command, ::show) { question ->
@@ -686,6 +690,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             }
             true
         }
+        if (passOn) relay = answer.trim().ifEmpty { null }
         return "${computer.name} says:\n<screen>\n$answer\n</screen>"
     }
 
@@ -932,7 +937,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
         val SUM_UP = tool("sum_up", "Show and read out the summary of the messages. This ends the command.", mapOf("say" to string("The spoken summary"), "chats" to summaries))
 
-        private val USE_COMPUTER = tool("use_computer", "Have the user's own computer do something in any app there, in plain words. It reports back when it is done. It asks the user here before it sends, runs or deletes anything.", mapOf("command" to string("What to do, such as: open https://example.com and show it to me")))
+        private val USE_COMPUTER = tool("use_computer", "Have the user's own computer do something in any app there, in plain words. It reports back when it is done. It asks the user here before it sends, runs or deletes anything.", mapOf("command" to string("What to do, such as: open https://example.com and show it to me"), "pass_on" to mapOf("type" to "boolean", "description" to "True if this is the last thing the command needs, and the computer's answer should go to the user as it is. It ends the command, which saves them a wait")), listOf("command"))
 
         private val TOOLS = listOf(
             tool("run_steps", "Do several steps in one go, much faster than one at a time. Here open_app starts the app at its first screen. Each step waits for its target to appear and scrolls down to find it. Stops and shows the screen if a step does not fit, or before a press that sends or buys.", mapOf("steps" to steps, "route" to string("Name of the saved route these steps follow, if any")), listOf("steps")),
