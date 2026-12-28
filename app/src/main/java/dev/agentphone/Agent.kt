@@ -598,7 +598,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             val number = "step ${index + 1} of ${steps.size}"
             try {
                 val field = step.action in setOf("type", "paste", "enter")
-                val target = if (field || step.action in setOf("tap", "long_press")) phone.waitFor(step.target, step.id, field, lookFurther = !field, last = steps.drop(index + 1).none { it.action != "wait" }) else null
+                val target = if (field || step.action in setOf("tap", "long_press")) phone.waitFor(step.target, step.id, field, lookFurther = !field, last = step.turns || steps.drop(index + 1).none { it.action != "wait" }) else null
                 if (step.action in setOf("tap", "long_press", "enter") &&
                     (Route.leaveToModel(steps, index) || Safety.isRisky(target!!.label, target.node.viewIdResourceName) || phone.mightSend(target))
                 ) {
@@ -626,15 +626,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                     "open_settings" -> Direct.openSettings(phone, step.value.ifEmpty { step.target })
                     "open_url" -> phone.openUrl(step.value.ifEmpty { step.target })
                     "tap" -> {
-                        val on = if (target!!.node.isCheckable) target.node.isChecked else null
+                        val page = if (target!!.node.isCheckable) Direct.pageOf(target.label) else null
+                        val on = if (target.node.isCheckable) page?.let { Direct.isOn(phone, it) } ?: target.node.isChecked else null
                         if (on != null && step.leavesAlone(on)) {
                             switched += "The switch “${step.target}” was already ${step.value}, so it was left alone."
                         } else {
                             phone.tap(target, long = false)
                             // Without a value there is no telling which way it should go, so say what was done.
                             if (on != null && step.value.isEmpty()) switched += "The switch “${step.target}” was ${if (on) "on" else "off"} before that tap. If that was already right, tap it again."
-                            else if (on != null && !phone.becomes(!on) { if (target.node.refresh()) target.node.isChecked else null }) switched += "The switch “${step.target}” was tapped, but it doesn't show ${step.value}. Check before saying it is."
+                            else if (on != null && !phone.becomes(!on) { page?.let { Direct.isOn(phone, it) } ?: if (target.node.refresh()) target.node.isChecked else null }) switched += "The switch “${step.target}” was tapped, but it doesn't show ${step.value}. Check before saying it is."
                             else if (on != null) switched += "The switch “${step.target}” now shows ${step.value}."
+                            else if (step.turns) switched += "“${step.target}” isn't a switch that can be read, so check whether it is ${step.value} before saying so."
                         }
                     }
                     "long_press" -> phone.tap(target!!, long = true)

@@ -85,6 +85,12 @@ object Direct {
         }
     }
 
+    /** The page a switch with this name belongs to, so that its real state can be checked. Null unless it is plainly one of them. */
+    fun pageOf(label: String): String? {
+        val name = label.substringBefore(" | ").substringBefore(',').trim(' ', '.')
+        return if (name.length > 24) null else SWITCHES.entries.filter { it.value.containsMatchIn(name) }.singleOrNull()?.key
+    }
+
     /** Which of the switches called [labels] turns the thing on [page] on, or null if that isn't plain. */
     fun switchFor(page: String, labels: List<String>): Int? {
         val named = labels.indices.filter { SWITCHES[page]?.containsMatchIn(labels[it]) == true }

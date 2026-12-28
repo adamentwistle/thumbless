@@ -16,6 +16,9 @@ data class Step(val action: String, val target: String = "", val id: String = ""
     /** Whether a switch that is now [on] is already the way this step wants it. */
     fun leavesAlone(on: Boolean) = value.trim().lowercase() == if (on) "on" else "off"
 
+    /** Whether this is about which way a switch should end up. */
+    val turns get() = action == "tap" && value.trim().lowercase() in setOf("on", "off")
+
     companion object {
         val ACTIONS = listOf("open_app", "open_settings", "open_url", "tap", "long_press", "type", "paste", "enter", "scroll", "press", "wait")
 

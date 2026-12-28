@@ -34,6 +34,14 @@ class DirectTest {
         assertNull(Direct.switchFor("wifi", emptyList()))
     }
 
+    @Test fun knowsWhatASwitchIsAbout() {
+        assertEquals("bluetooth", Direct.pageOf("Bluetooth."))
+        assertEquals("wifi", Direct.pageOf("Wi-Fi,AndroidWifi"))
+        assertEquals("dark_theme", Direct.pageOf("Use dark theme | Off"))
+        assertNull(Direct.pageOf("Quick Share"))
+        assertNull(Direct.pageOf("Use Bluetooth when Wi-Fi is off and nothing else is near"))
+    }
+
     @Test fun switches() {
         assertTrue(Direct.onOff("On"))
         assertFalse(Direct.onOff(" off"))
