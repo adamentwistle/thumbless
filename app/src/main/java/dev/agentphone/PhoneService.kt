@@ -157,6 +157,53 @@ class PhoneService : AccessibilityService() {
         while (SystemClock.uptimeMillis() - start < 3000 && Regex("\\bsending\\b", RegexOption.IGNORE_CASE).containsMatchIn(screenText())) Thread.sleep(150)
     }
 
+    // Whether a web page is on screen, and whether anything is on it yet.
+    private var pageSeen = false
+    private var pageText = false
+    private var pageEmpty = false
+
+    /** Waits for something to appear on a web page that is still loading. */
+    fun settlePage(expected: Boolean = false) {
+        val start = SystemClock.uptimeMillis()
+        describeScreen()
+        while ((pageEmpty || !pageSeen && expected) && SystemClock.uptimeMillis() - start < 6000) {
+            Thread.sleep(150)
+            describeScreen()
+        }
+        if (SystemClock.uptimeMillis() - start > 300) settle(2000, 250) // The rest comes in right behind.
+    }
+
+    /** The whole address of the page in front, which a browser only shows while its address bar is in use. */
+    fun pageLink(): String {
+        describeScreen()
+        val bar = elements.values.firstOrNull { Safety.addressBar(it.node.viewIdResourceName) && '.' in it.label && ' ' !in it.label } // Not the padlock beside it.
+            ?: throw ToolError("There is no browser page in front, or this browser doesn't show its address. Use the browser's own share or menu > copy link.")
+        val before = bar.label
+        bar.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        bar.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        var link: String? = null
+        var editing = false
+        val start = SystemClock.uptimeMillis()
+        while (link == null && SystemClock.uptimeMillis() - start < 2500) {
+            Thread.sleep(120)
+            describeScreen()
+            link = elements.values.filter { it.node.isEditable && it.node.isFocused }.map { it.node.text?.toString()?.trim().orEmpty() }
+                .firstOrNull { Links.whole(it, before) }
+            // Chrome empties the bar, and has a button that puts the address in it.
+            if (link == null && !editing) elements.values.firstOrNull { it.label.startsWith("Edit URL", ignoreCase = true) }?.let { editing = it.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        }
+        // Back to the page: the first may only put the keyboard away.
+        for (press in 1..2) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            settle(1200, 200)
+            describeScreen()
+            if (pageSeen) break
+        }
+        // Chrome only leaves out the start, so with a path after it nothing else is missing.
+        return link ?: "https://$before".takeIf { bar.node.viewIdResourceName.orEmpty().endsWith("/url_bar") && '/' in before && Links.whole(it, before) }
+            ?: throw ToolError("The browser didn't show the whole address. Use its own share or menu > copy link.")
+    }
+
     /** Waits for our own window to give way to the app behind it. */
     fun stepBack() {
         val start = SystemClock.uptimeMillis()
@@ -186,6 +233,8 @@ class PhoneService : AccessibilityService() {
         }
         val found = LinkedHashMap<Int, Element>()
         val out = StringBuilder()
+        pageSeen = false
+        pageText = false
         for (window in appWindows()) {
             val root = window.root ?: continue
             val pkg = root.packageName?.toString() ?: "unknown"
@@ -198,6 +247,7 @@ class PhoneService : AccessibilityService() {
             walk(root, 0, pkg, found, out)
         }
         elements = found
+        pageEmpty = pageSeen && !pageText
         if (found.isEmpty()) out.append("(no readable elements; use look to see the screen)\n")
         return out.toString()
     }
@@ -211,6 +261,8 @@ class PhoneService : AccessibilityService() {
             return
         }
         val actionable = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable || node.isCheckable
+        val isPage = node.className == "android.webkit.WebView"
+        if (isPage) pageSeen = true
         val own = ownText(node).ifEmpty { if (node.isCheckable) rowText(node) else "" }
         // A clickable row often has its text in children; give the row that text and skip them.
         val merged = if (own.isEmpty() && actionable && !node.isScrollable) childText(node) else ""
@@ -228,11 +280,14 @@ class PhoneService : AccessibilityService() {
             out.append('\n')
             if (found.size == MAX_ELEMENTS) out.append("(more not shown; scroll to see it)\n")
         }
+        val before = found.size
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             if (merged.isNotEmpty() && !hasActionable(child)) continue
             walk(child, depth + 1, pkg, found, out)
         }
+        // Its own title comes first, while there is nothing on it yet.
+        if (isPage && found.size > before) pageText = true
     }
 
     private fun hasField(node: AccessibilityNodeInfo, depth: Int = 0): Boolean =
@@ -349,7 +404,7 @@ class PhoneService : AccessibilityService() {
 
     /** Everything typed into fields on screen right now: what a Send button would send. */
     fun typedText(): String = elements.values.map { it.node }
-        .filter { it.isEditable && !it.isPassword && it.refresh() && !it.isShowingHintText }
+        .filter { it.isEditable && !it.isPassword && !Safety.addressBar(it.viewIdResourceName) && it.refresh() && !it.isShowingHintText }
         .mapNotNull { it.text?.toString()?.trim() }
         .filter { it.isNotEmpty() }
         .joinToString("\n")
@@ -357,7 +412,7 @@ class PhoneService : AccessibilityService() {
     /** Whether pressing this could send what has been typed, judged by where it is rather than what it is called. */
     fun mightSend(target: Element): Boolean {
         if (target.node.isEditable) return false
-        val fields = elements.values.map { it.node }.filter { it.isEditable && it.refresh() && !it.isShowingHintText && !it.text.isNullOrBlank() }
+        val fields = elements.values.map { it.node }.filter { it.isEditable && !Safety.addressBar(it.viewIdResourceName) && it.refresh() && !it.isShowingHintText && !it.text.isNullOrBlank() }
         return Safety.sitsWhereSendDoes(target.label, visibleBox(target.node), fields.map(::visibleBox))
     }
 
@@ -614,6 +669,15 @@ class PhoneService : AccessibilityService() {
         /** Set while the user has the accessibility service switched on. */
         @Volatile var instance: PhoneService? = null
             private set
+    }
+}
+
+object Links {
+    /** Whether [text] is a full web address, and of the same page that was shortened to [shown]. */
+    fun whole(text: String, shown: String): Boolean {
+        if (!Regex("https?://\\S+").matches(text)) return false
+        val site = shown.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.").removePrefix("m.")
+        return site.isNotEmpty() && text.substringAfter("://").substringBefore('/').endsWith(site)
     }
 }
 

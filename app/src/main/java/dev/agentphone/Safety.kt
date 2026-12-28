@@ -15,6 +15,11 @@ object Safety {
     // View ids are the only clue on icon buttons with no label, e.g. com.whatsapp:id/send.
     private val riskyId = Regex("(^|_)(send|pay|buy|delete|purchase|submit)(_|$)", RegexOption.IGNORE_CASE)
 
+    // A browser's address bar, going by its id: it is always full, and nothing in it gets sent to anyone.
+    private val addressId = Regex("(^|_)(url|omnibox|location_bar|address_bar|url_view)(_|$)", RegexOption.IGNORE_CASE)
+
+    fun addressBar(viewId: String?) = addressId.containsMatchIn(viewId?.substringAfterLast('/').orEmpty())
+
     /** Buttons that sit beside a text box without sending what is in it. */
     private val harmless = Regex("\\b(clear|close|cancel|back|search|emoji|emoticon|emotive|sticker|gif|attach|gallery|camera|shortcuts|expand|collapse|language|voice search)\\b", RegexOption.IGNORE_CASE)
 

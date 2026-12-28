@@ -21,6 +21,23 @@ class LogicTest {
         assertFalse(Safety.isRisky("Amy | Can you send me the address when you get a minute please?", null))
     }
 
+    @Test fun anAddressBarIsNotSomethingTyped() {
+        assertTrue(Safety.addressBar("com.android.chrome:id/url_bar"))
+        assertTrue(Safety.addressBar("com.sec.android.app.sbrowser:id/location_bar_edit_text"))
+        assertFalse(Safety.addressBar("com.whatsapp:id/entry"))
+        assertFalse(Safety.addressBar("com.shop:id/delivery_address"))
+        assertFalse(Safety.addressBar(null))
+    }
+
+    @Test fun onlyAWholeLinkToTheSamePageCounts() {
+        assertTrue(Links.whole("https://www.bbc.co.uk/news/articles/c1", "bbc.co.uk/news/articles/c1"))
+        assertTrue(Links.whole("https://example.com/", "example.com"))
+        assertFalse(Links.whole("example.com", "example.com"))
+        assertFalse(Links.whole("https://evil.test/example.com", "example.com"))
+        assertFalse(Links.whole("Search or type web address", "example.com"))
+        assertFalse(Links.whole("https://example.com/ and more", "example.com"))
+    }
+
     private val apps = listOf(
         "WhatsApp Business" to "com.whatsapp.w4b",
         "WhatsApp" to "com.whatsapp",
