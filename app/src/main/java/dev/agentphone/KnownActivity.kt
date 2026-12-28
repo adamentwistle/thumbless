@@ -108,7 +108,8 @@ class KnownActivity : Activity() {
         val value = step.value.ifEmpty { step.target }
         return when (step.action) {
             "open_app", "open_url" -> "Open $value"
-            "tap" -> "Tap $what"
+            "open_settings" -> "Open ${value.replace('_', ' ')} in Settings"
+            "tap" -> if (step.turns || step.value.startsWith("{")) "Turn $what ${step.value}" else "Tap $what"
             "long_press" -> "Press and hold $what"
             "type" -> "Type ${step.value}"
             "paste" -> "Paste"
