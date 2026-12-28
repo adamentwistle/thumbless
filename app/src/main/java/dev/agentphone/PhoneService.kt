@@ -149,13 +149,24 @@ class PhoneService : AccessibilityService() {
         }
     }
 
+    /** How many things on screen say [text] already, apart from the box it is typed in. */
+    fun shown(text: String): Int {
+        val numbered = elements
+        return try {
+            describeScreen()
+            elements.values.count { !it.node.isEditable && text.trim() in it.label }
+        } finally {
+            elements = numbered
+        }
+    }
+
     /** Whether a message that was just sent is now in the chat and no longer in the box, with nothing there about it going wrong. */
-    fun landed(text: String): Boolean {
+    fun landed(text: String, before: Int): Boolean {
         val numbered = elements
         return try {
             describeScreen()
             val fields = typedText()
-            Sent.landed(text, fields, elements.values.filterNot { it.node.isEditable }.map { it.label })
+            Sent.landed(text, fields, elements.values.filterNot { it.node.isEditable }.map { it.label }, before)
         } finally {
             elements = numbered
         }
@@ -730,14 +741,13 @@ class PhoneService : AccessibilityService() {
 }
 
 object Sent {
-    private val trouble = Regex("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|tap to (retry|resend)|try again|waiting for)\\b", RegexOption.IGNORE_CASE)
+    private val trouble = Regex("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|tap to (retry|resend)|try again|waiting for|pending|queued)\\b", RegexOption.IGNORE_CASE)
 
-    fun landed(text: String, inFields: String, labels: List<String>): Boolean {
+    /** [before] is how many of [labels] had these words already, since people say the same thing twice. */
+    fun landed(text: String, inFields: String, labels: List<String>, before: Int): Boolean {
         val words = text.trim()
-        // A short “ok” is on many screens already, so its being there says nothing.
-        if (words.length < 8 || words in inFields) return false
-        val shown = labels.filter { words in it }
-        return shown.isNotEmpty() && labels.none { label -> trouble.containsMatchIn(label.replace(words, "")) }
+        if (words.isEmpty() || words in inFields) return false
+        return labels.count { words in it } > before && labels.none { label -> trouble.containsMatchIn(label.replace(words, "")) }
     }
 }
 

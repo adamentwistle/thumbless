@@ -259,7 +259,7 @@ any other model that supports tools, but small ones often lose their way.
 |---|---|
 | **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. At other times nothing about you is sent. Opening the app makes a first contact with your key and the chosen model's name, so your first command doesn't have to wait for that. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
-| **Contacts** | Looked up on the phone. Only names that match your command are sent, and whether they are on WhatsApp. A number only goes along if it is on screen, such as in the dialler or on a contact you asked to see. |
+| **Contacts** | Looked up on the phone. Only names that match your command are sent, and whether they are on WhatsApp. A number only goes along if it is on screen, such as in the dialler or on a contact you asked to see. Its last three digits do if you have to choose between two. |
 | **Messages** | Only from apps you pick, and kept in memory only. They go to your AI provider only if you allow **Catch me up** and ask for it, or when they are on screen during a command. |
 | **Passwords** | It refuses to type into password fields. |
 | **Your key** | Encrypted with Android's keystore. |

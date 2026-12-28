@@ -184,6 +184,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
 
     /** The words the user just agreed to send there. */
     private var sending = ""
+    private var sendingShown = 0
 
     /** Who the dialler was just opened for. Until something else is opened, any press there could ring them. */
     private var calling: String? = null
@@ -350,7 +351,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                         val end = lastThatMatters(reply.calls)
                         val last = reply.calls[end]
                         val finish = relay ?: (last.input["finish"] as? String).orEmpty().trim().takeIf { endSure && last.name in FINISHING }.orEmpty()
-                        if (finish.isNotEmpty() && results.take(end + 1).none { it.failed } && certain) {
+                        if (finish.isNotEmpty() && results.none { it.failed } && certain) {
                             succeeded = true
                             Log.i(TAG, "finished ahead model=$model ms=${SystemClock.elapsedRealtime() - began} actions=$actions")
                             return finish
@@ -379,7 +380,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         return "Your saved routes, from commands that worked before:\n" + routes.joinToString("\n") { it.toJson().toString() }
     }
 
-    /** Watching for an answer is a kindness on top, so whether that works says nothing about the command. */
+    /** Watching for an answer comes after the thing itself. If it can't be done, the model gets to say so. */
     private fun lastThatMatters(calls: List<Call>) = calls.indexOfLast { it.name != "alert_on_reply" }.coerceAtLeast(0)
 
     /** In order, stopping at the first failure. Only the last one reports the screen. */
@@ -436,7 +437,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 input.flag("commits") -> {
                     phone.settleSent()
                     // Only for a chat that was opened by the person's own number, with these words in it.
-                    if (call.name == "tap" && sending.isNotEmpty()) sure = phone.landed(sending)
+                    if (call.name == "tap" && sending.isNotEmpty()) sure = phone.landed(sending, sendingShown)
                 }
                 else -> phone.settle()
             }
@@ -581,10 +582,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 if (input.text("button") == "screenshot") return "Android was asked for one. It shows a small copy if it worked; apps can forbid it."
             }
             "wait" -> Thread.sleep(input.number("seconds").coerceIn(1, 15) * 1000L)
-            "reply_message" -> return replyMessage(input.text("person"), input.text("text")).also {
-                // The app doesn't say whether it went, so neither do we.
-                if (input.has("finish")) relay = "I gave your reply to ${MessageListener.latestFrom(input.text("person")).app} to send."
-            }
+            "reply_message" -> return replyMessage(input.text("person"), input.text("text"), ends = input.has("finish"))
             "read_messages" -> return readMessages(if (input.has("person")) input.text("person").trim().ifEmpty { null } else null)
             "sum_up" -> return sumUp(input)
             "create_routine" -> return createRoutine(input)
@@ -701,9 +699,11 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     }
 
     /** Answers through the message's own notification, so nothing takes over the screen. */
-    private fun replyMessage(person: String, text: String): String {
+    private fun replyMessage(person: String, text: String, ends: Boolean): String {
         val message = MessageListener.latestFrom(person)
         send(message, text)
+        // The app doesn't say whether it went, so neither do we.
+        if (ends) relay = "I gave your reply to ${message.app} to send."
         return "Handed to ${message.app} to send in the chat “${message.chat}”. It does not report whether it was delivered."
     }
 
@@ -882,6 +882,8 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val label = listed.ifEmpty { what }
         if (commits) final += Targets.clean(label)
         if (!store.askFirst) return target
+        // Only the dialler's own button is for the number that was put in it. “Call Bob” in its list of recent calls isn't.
+        val ringing = calling != null && Regex("((voice )?call|dial|sim ?[12]?|call (with |on )?sim ?[12])", RegexOption.IGNORE_CASE).matches(Targets.clean(label))
         val typed = phone.typedText()
         val needed = commits || calling != null || Safety.isRisky(label, target?.node?.viewIdResourceName) || Safety.isRisky(what, null) || target?.let(phone::mightSend) == true ||
             (doubtful && typed.isNotEmpty()) // It could be an arrow that sends, for all that can be told.
@@ -889,12 +891,13 @@ class Agent(private val phone: PhoneService, private val store: Store) {
         val name = label.substringBefore(" | ").take(60).ifEmpty { "this button" }
         val asked = SystemClock.elapsedRealtime()
         val sendingTo = writingTo?.takeIf { typed.isNotEmpty() && Regex("\\bsend\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) }
-        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (calling != null && Regex("\\b(call|dial|sim)\\b", RegexOption.IGNORE_CASE).containsMatchIn("$label $what")) "Call $calling?"
+        val yes = agreed(if (sendingTo != null) "Send this to $sendingTo?" else if (ringing) "Call $calling?"
             else if (doubtful) "OK to press what looks like “$what”?" else "OK to press “$name”?", if (typed.length > 600) typed.take(600) + "… (longer than shown)" else typed, if (sendingTo != null) "Send" else if (name.length <= 14) "Press $name" else "Yes, press it")
         waited += SystemClock.elapsedRealtime() - asked
         sending = if (sendingTo != null) typed else ""
+        if (sending.isNotEmpty()) sendingShown = phone.shown(sending)
         writingTo = null
-        calling = null // One answer is enough, for the speaker button too.
+        if (ringing && yes) calling = null // One answer is enough, for the speaker button too.
         if (!yes) {
             refusedByUser = true
             if (said.isNotEmpty()) refusedByUser = false

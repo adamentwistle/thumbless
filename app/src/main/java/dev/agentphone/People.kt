@@ -123,7 +123,9 @@ object People {
     fun toCall(found: List<Number>, name: String, kind: String): Number {
         val numbers = distinct(found)
         if (numbers.size <= 1 || found.distinctBy { it.contact }.size > 1) return one(found, name)
-        val kinds = numbers.map { it.kind.ifEmpty { "other" } }
+        val plain = numbers.map { it.kind.ifEmpty { "other" } }
+        // Two mobiles can only be told apart by their last digits.
+        val kinds = plain.mapIndexed { i, one -> if (plain.count { it.equals(one, ignoreCase = true) } == 1) one else "$one ending ${numbers[i].digits.filter(Char::isDigit).takeLast(3)}" }
         return numbers.filterIndexed { i, _ -> kind.isNotBlank() && kinds[i].equals(kind.trim(), ignoreCase = true) }.singleOrNull()
             ?: throw ToolError("“$name” has several numbers: ${kinds.joinToString()}. If the user said which, give it as number. Otherwise ask them.")
     }

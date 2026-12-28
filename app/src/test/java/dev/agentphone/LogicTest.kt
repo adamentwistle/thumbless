@@ -23,13 +23,16 @@ class LogicTest {
 
     @Test fun knowsWhetherAMessageLanded() {
         val said = "I'm running late"
-        assertTrue(Sent.landed(said, "", listOf("Sam Lee", "$said (You said  $said 11:32 PM .)")))
-        assertFalse("still in the box", Sent.landed(said, said, listOf(said)))
-        assertFalse("nowhere", Sent.landed(said, "", listOf("Sam Lee")))
-        assertFalse("on its way", Sent.landed(said, "", listOf("$said (Sending outgoing message)")))
-        assertFalse("went wrong", Sent.landed(said, "", listOf(said, "Not sent. Tap to retry")))
-        assertFalse("too short to tell", Sent.landed("ok", "", listOf("ok")))
-        assertTrue("its own words don't count against it", Sent.landed("The payment failed again", "", listOf("The payment failed again")))
+        val bubble = "$said (You said  $said 11:32 PM .)"
+        assertTrue(Sent.landed(said, "", listOf("Sam Lee", bubble), before = 0))
+        assertTrue(Sent.landed(said, "", listOf(bubble, bubble), before = 1))
+        assertFalse("that one was there before", Sent.landed(said, "", listOf(bubble), before = 1))
+        assertFalse("still in the box", Sent.landed(said, said, listOf(said), before = 0))
+        assertFalse("nowhere", Sent.landed(said, "", listOf("Sam Lee"), before = 0))
+        assertFalse("on its way", Sent.landed(said, "", listOf("$said (Sending outgoing message)"), before = 0))
+        assertFalse("waiting", Sent.landed(said, "", listOf(said, "Pending"), before = 0))
+        assertFalse("went wrong", Sent.landed(said, "", listOf(said, "Not sent. Tap to retry"), before = 0))
+        assertTrue("its own words don't count against it", Sent.landed("The payment failed again", "", listOf("The payment failed again"), before = 0))
     }
 
     @Test fun turningSomethingDownIsSafe() {
