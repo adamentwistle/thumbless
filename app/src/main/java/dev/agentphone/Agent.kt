@@ -55,8 +55,13 @@ class Agent(private val phone: PhoneService, private val store: Store) {
      */
     class Exchange(
         val command: String, val answer: String?, val steps: List<String> = emptyList(), val seconds: Long = 0, val items: List<CatchUp.Item> = emptyList(),
-        val undo: String? = null, val again: Boolean = false,
+        val undo: String? = null, val again: Boolean = false, private val id: Any = Any(),
     ) {
+        /** The same command further on. */
+        fun step(step: String) = Exchange(command, null, steps + step, id = id)
+        fun end(answer: String, seconds: Long, items: List<CatchUp.Item>, undo: String?, again: Boolean) = Exchange(command, answer, steps, seconds, items, undo, again, id)
+        fun isSame(other: Exchange?) = id === other?.id
+
         val summary get() = listOfNotNull(
             when (steps.size) { 0 -> null; 1 -> "1 step"; else -> "${steps.size} steps" },
             if (seconds < 1) "under a second" else if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s",
@@ -82,7 +87,7 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private fun show(step: String) {
         phone.overlay.progress(step)
         val now = log.lastOrNull()?.takeIf { it.answer == null } ?: return
-        if (step != "Starting" && now.steps.lastOrNull() != step) log = log.dropLast(1) + Exchange(now.command, null, now.steps + step)
+        if (step != "Starting" && now.steps.lastOrNull() != step) log = log.dropLast(1) + now.step(step)
     }
 
     @Synchronized
@@ -125,7 +130,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
     private fun start(command: String, handsFree: Boolean, work: () -> String) {
         stop()
         this.handsFree = handsFree
-        log = (log + Exchange(command, null)).takeLast(20)
+        val mine = Exchange(command, null)
+        // Whatever was going has just been told to stop. If it was all but done, it still gets to say how it ended.
+        log = (log.map(::stoppedIfGoing) + mine).takeLast(20)
         val done = CompletableFuture<String>()
         answer = done
         phone.wakeChanged()
@@ -160,13 +167,20 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             Thread.interrupted() // Clear the flag so this thread can run the next command.
             if (answer == "Stopped.") history.clear()
             lastUsedAt = SystemClock.elapsedRealtime()
-            log = log.map { if (it.answer == null) Exchange(it.command, answer, it.steps, (SystemClock.elapsedRealtime() - began - waited + 500) / 1000, items, undo, again) else it }
-            phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty(), replies = items.any { it.replies.isNotEmpty() }, undo = undo, again = command.takeIf { again }, brief = instantly && answer != "Stopped.")
+            val seconds = (SystemClock.elapsedRealtime() - began - waited + 500) / 1000
+            // One that was started in the meantime, and stopped this one, is still to come, unless it was stopped as well.
+            val over = this.answer.isDone
+            log = log.map { if (mine.isSame(it)) it.end(answer, seconds, items, undo, again) else if (over) stoppedIfGoing(it) else it }
+            if (over || mine.isSame(log.lastOrNull())) {
+                phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty(), replies = items.any { it.replies.isNotEmpty() }, undo = undo, again = command.takeIf { again }, brief = instantly && answer != "Stopped.")
+            }
             done.complete(answer)
             phone.wakeChanged()
             learnRoute()
         }
     }
+
+    private fun stoppedIfGoing(it: Exchange) = if (it.answer == null) it.end("Stopped.", 0, emptyList(), null, false) else it
 
     @Synchronized
     fun stop() {
@@ -601,6 +615,9 @@ class Agent(private val phone: PhoneService, private val store: Store) {
                 show("Opening ${input.text("name")}")
                 val opened = phone.openApp(input.text("name"))
                 phone.settle()
+                // An app that hasn't run for a while can take longer than that to come to the front.
+                val end = SystemClock.elapsedRealtime() + 2000
+                while (phone.currentPackage() != opened && SystemClock.elapsedRealtime() < end) Thread.sleep(100)
                 sure = phone.currentPackage() == opened
             }
             "open_settings" -> {
