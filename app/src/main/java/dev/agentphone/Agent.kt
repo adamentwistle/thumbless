@@ -15,6 +15,18 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.function.Supplier
 
+/** How long a command took, not counting waits for the user. Tenths while they still tell, so that quick commands can be compared. */
+fun took(ms: Long): String {
+    val tenths = (ms + 50) / 100
+    val seconds = (ms + 500) / 1000
+    return when {
+        tenths < 1 -> "under a second"
+        tenths < 100 -> "${tenths / 10}.${tenths % 10} s"
+        seconds < 60 -> "$seconds s"
+        else -> "${seconds / 60} min ${seconds % 60} s"
+    }
+}
+
 /** Runs one spoken or typed command: ask the model for a step, do it, show it the new screen, repeat. */
 class Agent(private val phone: PhoneService, private val store: Store) {
     private val thread = Executors.newSingleThreadExecutor()
@@ -54,17 +66,17 @@ class Agent(private val phone: PhoneService, private val store: Store) {
      * puts things back, and [again] means the model couldn't be reached before anything was done, so it is safe to try again.
      */
     class Exchange(
-        val command: String, val answer: String?, val steps: List<String> = emptyList(), val seconds: Long = 0, val items: List<CatchUp.Item> = emptyList(),
+        val command: String, val answer: String?, val steps: List<String> = emptyList(), val ms: Long = 0, val items: List<CatchUp.Item> = emptyList(),
         val undo: String? = null, val again: Boolean = false, private val id: Any = Any(),
     ) {
         /** The same command further on. */
         fun step(step: String) = Exchange(command, null, steps + step, id = id)
-        fun end(answer: String, seconds: Long, items: List<CatchUp.Item>, undo: String?, again: Boolean) = Exchange(command, answer, steps, seconds, items, undo, again, id)
+        fun end(answer: String, ms: Long, items: List<CatchUp.Item>, undo: String?, again: Boolean) = Exchange(command, answer, steps, ms, items, undo, again, id)
         fun isSame(other: Exchange?) = id === other?.id
 
         val summary get() = listOfNotNull(
             when (steps.size) { 0 -> null; 1 -> "1 step"; else -> "${steps.size} steps" },
-            if (seconds < 1) "under a second" else if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s",
+            took(ms),
         ).joinToString("  ·  ")
     }
 
@@ -167,10 +179,10 @@ class Agent(private val phone: PhoneService, private val store: Store) {
             Thread.interrupted() // Clear the flag so this thread can run the next command.
             if (answer == "Stopped.") history.clear()
             lastUsedAt = SystemClock.elapsedRealtime()
-            val seconds = (SystemClock.elapsedRealtime() - began - waited + 500) / 1000
+            val ms = SystemClock.elapsedRealtime() - began - waited
             // One that was started in the meantime, and stopped this one, is still to come, unless it was stopped as well.
             val over = this.answer.isDone
-            log = log.map { if (mine.isSame(it)) it.end(answer, seconds, items, undo, again) else if (over) stoppedIfGoing(it) else it }
+            log = log.map { if (mine.isSame(it)) it.end(answer, ms, items, undo, again) else if (over) stoppedIfGoing(it) else it }
             if (over || mine.isSame(log.lastOrNull())) {
                 phone.overlay.result(answer, log.lastOrNull()?.summary.orEmpty(), replies = items.any { it.replies.isNotEmpty() }, undo = undo, again = command.takeIf { again }, brief = instantly && answer != "Stopped.")
             }
