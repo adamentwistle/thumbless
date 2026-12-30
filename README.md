@@ -72,6 +72,7 @@ integration, and it can find its way around ones it has never seen.
 
 - **"Hey Thumbless."** Say what you want without touching the phone, then answer its questions out loud: "yes, send it", or "make it half past six instead".
 - **Or talk and type.** Use the app, its Quick Settings tile, or hold the power button.
+- **Simple things at once.** The torch, a timer, the volume, pausing music, a switch in Settings and opening an app don't wait for an AI, if that is all you say. Changed your mind? Press Undo.
 - **Replies without opening the app.** It can answer a recent message through its notification, so nothing takes over your screen.
 - **Speech that can stay on your phone.** An optional download listens and talks without the internet, in English.
 - **Told when they reply.** After it sends a message, it lets you know when that person answers.
@@ -219,6 +220,10 @@ It uses Android's accessibility service to read what is on screen and press thin
 asks for a picture when the text isn't enough. When a command works, the route is saved on the phone with blanks for names
 and messages, so next time it can run several steps in one go.
 
+A plain command such as "turn on the torch" or "set a 5 minute timer" doesn't wait for the model. The phone knows the whole
+sentence, does it and says how it went. It has to fit word for word: with anything more in it, or if it doesn't plainly work,
+the model takes over. If you ask for something else next, the model is told what was done, so you can say "make it ten".
+
 What Android can do directly doesn't go through the screen at all: timers, alarms, the torch, media volume, playback, and
 screenshots, and opening a page of settings, a contact, the dialler, or a contact's chat with your message already typed. It
 still asks before pressing send or call. After
@@ -260,7 +265,7 @@ any other model that supports tools, but small ones often lose their way.
 
 | | |
 |---|---|
-| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. At other times nothing about you is sent. Opening the app makes a first contact with your key and the chosen model's name, so your first command doesn't have to wait for that. |
+| **What leaves your phone** | While a command runs, what is on screen goes to the AI provider you chose, and through OpenRouter also to the maker of the model. So does a line about the phone: battery, sound, airplane mode, Wi-Fi, Bluetooth, dark theme, do not disturb and your next alarm. A plain command the phone does by itself sends nothing at the time; it is mentioned along with your next one. At other times nothing about you is sent. Opening the app makes a first contact with your key and the chosen model's name, so your first command doesn't have to wait for that. |
 | **Your voice** | Goes to your phone's speech service, or nowhere at all if you download the on-phone speech. |
 | **Contacts** | Looked up on the phone. Only names that match your command are sent, and whether they are on WhatsApp. A number only goes along if it is on screen, such as in the dialler or on a contact you asked to see. Its last three digits do if you have to choose between two. |
 | **Messages** | Only from apps you pick, and kept in memory only. They go to your AI provider only if you allow **Catch me up** and ask for it, or when they are on screen during a command. |
@@ -308,6 +313,7 @@ the released version first.
 | File | What it does |
 |---|---|
 | `Agent.kt` | The loop: ask the model, do the step, show it the new screen |
+| `Plain.kt` | Understands the simplest commands without a model |
 | `Brain.kt` | Talks to Claude, OpenAI and OpenRouter |
 | `PhoneService.kt` | Reads the screen, taps, types and scrolls |
 | `Safety.kt`, `Spoken.kt` | Decide which presses need your OK, and what counts as yes |

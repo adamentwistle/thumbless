@@ -145,8 +145,18 @@ class Store(context: Context) {
         setSecret("computer_key", key.takeIf { computer != null })
     }
 
-    private fun secret(name: String): String? = try {
-        prefs.getString(name, null)?.let { stored ->
+    /**
+     * Android's keystore takes a while over each one, and the screens ask often just to know whether there is a key. What
+     * was worked out is kept with the encrypted form it came from, so a key that has changed is never answered with the old one.
+     */
+    private fun secret(name: String): String? {
+        val stored = prefs.getString(name, null) ?: return null
+        opened[name]?.takeIf { it.first == stored }?.let { return it.second }
+        return decrypt(stored)?.also { opened[name] = stored to it }
+    }
+
+    private fun decrypt(stored: String): String? = try {
+        run {
             val (iv, data) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
@@ -158,6 +168,7 @@ class Store(context: Context) {
 
     private fun setSecret(name: String, value: String?) {
         if (value == null) {
+            opened.remove(name)
             prefs.edit().remove(name).apply()
             return
         }
@@ -246,6 +257,7 @@ class Store(context: Context) {
 
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
+        private val opened = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
         private const val ROUTES = "routes_13"
         val CLAUDE = listOf(
             Model("claude-sonnet-5-6", "Sonnet 5.6", "Recommended. Quickest and most reliable in testing"),

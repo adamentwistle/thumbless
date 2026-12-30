@@ -705,13 +705,22 @@ class PhoneService : AccessibilityService() {
         if (!done) throw ToolError("The phone refused that button.")
     }
 
-    /** [fromStart] opens the app's first screen, where Android would otherwise resume wherever it was left. */
-    fun openApp(name: String, fromStart: Boolean = false): String {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = packageManager.queryIntentActivities(launcher, 0)
+    /** Every app that can be opened, by the name under its icon. */
+    private fun apps(): List<Pair<String, String>> =
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
             .filter { it.second != packageName }
             .distinct()
+
+    /** The one app that is called exactly this, give or take capitals, "the" and "app". */
+    fun appCalled(name: String): String? {
+        val wanted = setOf(name, name.removePrefix("the ").removePrefix("my ").removeSuffix(" app"))
+        return apps().filter { Plain.words(it.first) in wanted }.singleOrNull()?.first
+    }
+
+    /** [fromStart] opens the app's first screen, where Android would otherwise resume wherever it was left. */
+    fun openApp(name: String, fromStart: Boolean = false): String {
+        val apps = apps()
         val match = AppMatcher.find(name, apps)
             ?: throw ToolError("No app matches \"$name\". Installed: " + apps.map { it.first }.sorted().joinToString(", "))
         val intent = packageManager.getLaunchIntentForPackage(match) ?: throw ToolError("That app can't be opened.")

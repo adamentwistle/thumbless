@@ -18,7 +18,7 @@ class SkyTest {
         assertArrayEquals(Sky.at(LocalTime.of(23, 59)).high, Sky.at(LocalTime.MIDNIGHT).high, 0.01f)
 
     @Test fun summaryReadsNaturally() {
-        assertEquals("1 step  ·  9 s", Agent.Exchange("x", "y", listOf("Opening Settings"), 9).summary)
-        assertEquals("1 min 5 s", Agent.Exchange("x", "y", emptyList(), 65).summary)
+        assertEquals("1 step  ·  9.0 s", Agent.Exchange("x", "y", listOf("Opening Settings"), 9_000).summary)
+        assertEquals("1 min 5 s", Agent.Exchange("x", "y", emptyList(), 65_000).summary)
     }
 }

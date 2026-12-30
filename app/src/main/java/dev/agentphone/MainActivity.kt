@@ -66,6 +66,10 @@ class MainActivity : Activity() {
     /** What the middle of the screen shows now, so it is only rebuilt and animated when that changes. */
     private var shown: Any? = null
 
+    /** Where the step it is on now is shown, and for which command. */
+    private var workingLabel: TextView? = null
+    private var workingOn: Pair<Int, String>? = null
+
     /** The commands whose steps are unfolded. */
     private val unfolded = mutableSetOf<String>()
 
@@ -235,6 +239,12 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val log = PhoneService.instance?.agent?.log.orEmpty()
+        // Another step of the same command only changes its words, so whatever is being read or scrolled to stays put.
+        workingLabel?.takeIf { it.isAttachedToWindow && log.isNotEmpty() && workingOn == log.size to log.last().command && log.last().answer == null }?.let {
+            log.last().steps.lastOrNull()?.let(it::setText)
+            return
+        }
+        workingLabel = null
         showTop(log)
         val known = store.routes().asReversed().filter { it.say.isNotBlank() }
         val missed = if (MessageListener.instance == null) 0 else MessageListener.inbox.missed().size
@@ -381,6 +391,7 @@ class MainActivity : Activity() {
         middle.setPadding(side, dp(20), side, dp(8))
         middle.removeAllViews()
         middle.space()
+        workingOn = log.size to log.last().command
         log.forEachIndexed { index, exchange ->
             val key = "$index ${exchange.command}"
             val block = Look.column(this) {
@@ -395,7 +406,7 @@ class MainActivity : Activity() {
                     },
                     LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.END; leftMargin = dp(40) },
                 )
-                put(if (exchange.answer == null) working(exchange) else answered(exchange, key), 20)
+                put(if (exchange.answer == null) working(exchange) else answered(exchange, key, last = index == log.lastIndex), 20)
             }
             middle.put(block, if (index == 0) 0 else 34)
             if (arrived && index == log.lastIndex) Look.arrive(block)
@@ -408,13 +419,17 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
         addView(Mark(context, 28).apply { mood = Mark.Mood.WORKING })
         addView(
-            Look.text(context, exchange.steps.lastOrNull() ?: "Starting", 16.5f, 520).apply { maxLines = 2; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE },
+            Look.text(context, exchange.steps.lastOrNull() ?: "Starting", 16.5f, 520).apply {
+                maxLines = 2
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                workingLabel = this
+            },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(14); rightMargin = dp(12) },
         )
         addView(Look.pill(context, "Stop") { PhoneService.instance?.agent?.stop() })
     }
 
-    private fun answered(exchange: Agent.Exchange, key: String) = LinearLayout(this).apply {
+    private fun answered(exchange: Agent.Exchange, key: String, last: Boolean) = LinearLayout(this).apply {
         addView(Mark(context, 26))
         addView(
             Look.column(context) {
@@ -426,6 +441,14 @@ class MainActivity : Activity() {
                     },
                 )
                 for (item in exchange.items) put(suggestion(item), 12)
+                // Only for the latest: further back, things may have moved on since.
+                val next = if (!last) null else if (exchange.again) "Try again" to exchange.command else exchange.undo?.let { "Undo" to it }
+                next?.let { (label, command) ->
+                    addView(
+                        Look.pill(context, label) { PhoneService.instance?.agent?.start(command) }.apply { contentDescription = "$label: $command" },
+                        LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) },
+                    )
+                }
                 val open = key in unfolded
                 val hasSteps = exchange.steps.isNotEmpty()
                 addView(
